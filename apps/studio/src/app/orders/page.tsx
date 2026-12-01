@@ -506,6 +506,8 @@ export default function OrdersPage() {
       const urlQtyPart = params.get("qtyPart");
       const urlInfill = params.get("infill");
       const urlLayerHeight = params.get("layerHeight");
+      const urlPackagingCost = params.get("packagingCost");
+      const urlHardwareCost = params.get("hardwareCost");
 
       setEditingOrder(null);
       if (urlModelName) setModelName(decodeURIComponent(urlModelName));
@@ -520,6 +522,8 @@ export default function OrdersPage() {
       if (urlQtyPart) setQtyPart(Number(urlQtyPart) || 1);
       if (urlInfill) setInfill(decodeURIComponent(urlInfill).replace("%", ""));
       if (urlLayerHeight) setLayerHeight(decodeURIComponent(urlLayerHeight));
+      if (urlPackagingCost !== null) setPackagingCost(Math.max(0, Number(urlPackagingCost) || 0));
+      if (urlHardwareCost !== null) setHardwareCost(Math.max(0, Number(urlHardwareCost) || 0));
 
       setClientName("");
       setSource("direct");
@@ -818,6 +822,24 @@ export default function OrdersPage() {
     ];
   }, [products]);
 
+  const resolveOptionHardwareCost = (opt: any, product: ProductItem) => {
+    if (opt?.totalHardwareCost !== undefined && opt?.totalHardwareCost !== null) {
+      return Number(opt.totalHardwareCost) || 0;
+    }
+    const non3dFromItems = Array.isArray(opt?.items)
+      ? opt.items.reduce((acc: number, it: any) => {
+          if (it?.partType === "non_3d") {
+            return acc + Math.max(0, Number(it.unitPrice || 0)) * Math.max(1, Number(it.qtyPart || 1));
+          }
+          return acc;
+        }, 0)
+      : 0;
+    return (
+      (Number(opt?.hardwareCost ?? product.hardwareCost ?? 0) || 0) +
+      (Number(opt?.otherPartsCost) || non3dFromItems)
+    );
+  };
+
   const handleSelectProduct = (product: ProductItem, option?: any) => {
     if (option) {
       const optName = option.name || "Opsi";
@@ -832,7 +854,7 @@ export default function OrdersPage() {
       if (product.layerHeight) setLayerHeight(product.layerHeight);
 
       const pack = option.packagingCost ?? product.packagingCost ?? 0;
-      const hard = option.hardwareCost ?? product.hardwareCost ?? 0;
+      const hard = resolveOptionHardwareCost(option, product);
       setPackagingCost(Number(pack) || 0);
       setHardwareCost(Number(hard) || 0);
 
@@ -871,7 +893,7 @@ export default function OrdersPage() {
       if (product.layerHeight) setLayerHeight(product.layerHeight);
 
       const pack = defaultOpt?.packagingCost ?? product.packagingCost ?? 0;
-      const hard = defaultOpt?.hardwareCost ?? product.hardwareCost ?? 0;
+      const hard = resolveOptionHardwareCost(defaultOpt, product);
       setPackagingCost(Number(pack) || 0);
       setHardwareCost(Number(hard) || 0);
 

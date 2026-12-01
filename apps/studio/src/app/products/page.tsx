@@ -50,6 +50,9 @@ import {
   ImagePlus,
   Loader2,
   FileText,
+  Printer,
+  Puzzle,
+  PackagePlus,
 } from "lucide-react";
 import { useGooSettings } from "@/hooks/use-goo-settings";
 import {
@@ -64,6 +67,10 @@ import {
 interface ComponentItem {
   id: string;
   name: string;
+  partType?: "3d_print" | "non_3d";
+  otherPartCategory?: string | null;
+  unitPrice?: number | string | null;
+  partNotes?: string | null;
   selectedMaterialId?: string | null;
   customPricePerGram?: number | string | null;
   customColor?: string | null;
@@ -74,6 +81,17 @@ interface ComponentItem {
   infill?: string;
   layerHeight?: string;
 }
+
+const OTHER_PART_PRESETS = [
+  { category: "Magnet", defaultName: "Magnet Neodymium", placeholderNotes: "Cth: 6x2mm / N52" },
+  { category: "Gantungan Kunci", defaultName: "Ring Gantungan Kunci", placeholderNotes: "Cth: Ring O + Rantai" },
+  { category: "Baut & Mur", defaultName: "Baut & Mur", placeholderNotes: "Cth: M3 x 10mm" },
+  { category: "Per / Pegas", defaultName: "Per / Pegas", placeholderNotes: "Cth: Compression spring" },
+  { category: "Engsel / Pin", defaultName: "Pin / Engsel", placeholderNotes: "Cth: Pin besi 2mm" },
+  { category: "Elektronik / LED", defaultName: "Modul LED / Baterai", placeholderNotes: "Cth: LED + CR2032" },
+  { category: "Lem / Stiker", defaultName: "Stiker / Perekat 3M", placeholderNotes: "Cth: Double tape VHB" },
+  { category: "Lainnya", defaultName: "Part Tambahan", placeholderNotes: "Ukuran / keterangan" },
+];
 
 interface ProductOption {
   id: string;
@@ -115,6 +133,8 @@ interface ProductOption {
   materialRetailCost?: number;
   printServiceCost?: number;
   retailSubtotal?: number;
+  otherPartsCost?: number;
+  totalHardwareCost?: number;
   energyCost?: number;
   wearCost?: number;
   laborCost?: number;
@@ -515,20 +535,50 @@ export default function ProductCatalogPage() {
     return isNaN(n) ? "" : n;
   };
 
-  // Helper to create a default item
-  const createDefaultItem = (id = `item-${Date.now()}`, name = "Item 1"): ComponentItem => ({
-    id,
-    name,
-    selectedMaterialId: materials[0]?.id || null,
-    customPricePerGram: null,
-    customColor: null,
-    customColorHex: null,
-    modelWeight: 50,
-    printingTime: 2.5,
-    qtyPart: 1,
-    infill: "15",
-    layerHeight: "0.20",
-  });
+  // Helper to create a default item (3D print part or non-3D accessory part)
+  const createDefaultItem = (
+    id = `item-${Date.now()}`,
+    name = "Item 1",
+    partType: "3d_print" | "non_3d" = "3d_print"
+  ): ComponentItem => {
+    if (partType === "non_3d") {
+      return {
+        id,
+        name: name || "Magnet Neodymium",
+        partType: "non_3d",
+        otherPartCategory: "Magnet",
+        unitPrice: 1000,
+        partNotes: "",
+        selectedMaterialId: null,
+        customPricePerGram: null,
+        customColor: null,
+        customColorHex: null,
+        modelWeight: 0,
+        printingTime: 0,
+        qtyPart: 1,
+        infill: "15",
+        layerHeight: "0.20",
+      };
+    }
+
+    return {
+      id,
+      name,
+      partType: "3d_print",
+      otherPartCategory: null,
+      unitPrice: null,
+      partNotes: null,
+      selectedMaterialId: materials[0]?.id || null,
+      customPricePerGram: null,
+      customColor: null,
+      customColorHex: null,
+      modelWeight: 50,
+      printingTime: 2.5,
+      qtyPart: 1,
+      infill: "15",
+      layerHeight: "0.20",
+    };
+  };
 
   // Helper to create a default option
   const createDefaultOption = (
@@ -540,7 +590,7 @@ export default function ProductCatalogPage() {
     name,
     sku,
     pricingMode: "total_modal",
-    items: [createDefaultItem(`item-${Date.now()}-1`, "Item 1")],
+    items: [createDefaultItem(`item-${Date.now()}-1`, "Item 1", "3d_print")],
     retailPricePerGram: settings.retailPricePerGram || 400,
     retailPricePerHour: settings.retailPricePerHour || 3000,
     packagingCost: 2000,
@@ -568,8 +618,7 @@ export default function ProductCatalogPage() {
         : Number(settings.retailPricePerHour ?? 3000);
 
     const packagingCost = Math.max(0, Number(option.packagingCost) || 0);
-    const hardwareCost = Math.max(0, Number(option.hardwareCost) || 0);
-    const packagingTotal = packagingCost + hardwareCost;
+    const manualHardwareCost = Math.max(0, Number(option.hardwareCost) || 0);
     const taxRate =
       option.taxRate !== "" && option.taxRate !== undefined && option.taxRate !== null
         ? Math.max(0, Number(option.taxRate) || 0)
@@ -601,8 +650,42 @@ export default function ProductCatalogPage() {
     let sumWeight = 0;
     let sumTime = 0;
     let sumQty = 0;
+    let sumOtherPartsCost = 0;
+    let sumPrintPartsCount = 0;
+    let sumOtherPartsCount = 0;
 
     const itemsCalculated = (option.items || []).map((item) => {
+      const qty = Math.max(1, Number(item.qtyPart || 1));
+
+      if (item.partType === "non_3d") {
+        const unitPrice = Math.max(0, Number(item.unitPrice || 0));
+        const lineOtherCost = unitPrice * qty;
+
+        sumQty += qty;
+        sumOtherPartsCost += lineOtherCost;
+        sumOtherPartsCount += 1;
+
+        return {
+          ...item,
+          partType: "non_3d" as const,
+          rawPricePerGram: 0,
+          unitPrice,
+          lineOtherCost,
+          lineWeight: 0,
+          lineTime: 0,
+          lineMatRetail: 0,
+          linePrintRetail: 0,
+          lineRetailTotal: lineOtherCost,
+          lineSpoolCost: 0,
+          lineEnergyCost: 0,
+          lineWearCost: 0,
+          lineBaseCost: lineOtherCost,
+          matName: item.otherPartCategory || "Part Tambahan",
+          matColorHex: null,
+          matBrand: null,
+        };
+      }
+
       const mat = materials.find((m) => m.id === item.selectedMaterialId);
       const rawPricePerGram =
         Number(item.customPricePerGram) > 0
@@ -611,7 +694,6 @@ export default function ProductCatalogPage() {
           ? Number(mat.pricePerGram)
           : 150;
 
-      const qty = Math.max(1, Number(item.qtyPart || 1));
       const w = Math.max(0, Number(item.modelWeight || 0));
       const t = Math.max(0, Number(item.printingTime || 0));
 
@@ -635,10 +717,14 @@ export default function ProductCatalogPage() {
       sumSpoolCost += lineSpoolCost;
       sumEnergyCost += lineEnergyCost;
       sumWearCost += lineWearCost;
+      sumPrintPartsCount += 1;
 
       return {
         ...item,
+        partType: "3d_print" as const,
         rawPricePerGram,
+        unitPrice: 0,
+        lineOtherCost: 0,
         lineWeight,
         lineTime,
         lineMatRetail,
@@ -657,6 +743,9 @@ export default function ProductCatalogPage() {
         matBrand: mat?.brand || null,
       };
     });
+
+    const hardwareCost = manualHardwareCost + sumOtherPartsCost;
+    const packagingTotal = packagingCost + hardwareCost;
 
     // 2. Nilai Jasa Cetak Retail: Bahan Baku & Biaya Cetak dikalikan Tarif Retail
     const materialRetailCost = sumWeight * retailRateGram;
@@ -710,8 +799,13 @@ export default function ProductCatalogPage() {
       laborCost: 0,
       failureCost: 0,
       packagingCost,
+      manualHardwareCost,
+      otherPartsCost: sumOtherPartsCost,
+      totalHardwareCost: hardwareCost,
       hardwareCost,
       packagingTotal,
+      printPartsCount: sumPrintPartsCount,
+      otherPartsCount: sumOtherPartsCount,
       retailSubtotal,
       directProductionCost: materialRetailCost + printServiceCost,
       baseCost: realProductionCost,
@@ -846,6 +940,26 @@ export default function ProductCatalogPage() {
     setShowAdvancedParams(false);
     setShowManualUrlInput(false);
 
+    const normalizeEditItems = (raw: any[]): ComponentItem[] =>
+      raw.map((it: any, itIdx: number) => ({
+        id: it.id || `item-${Date.now()}-${itIdx + 1}`,
+        name: it.name || `Item ${itIdx + 1}`,
+        partType: (it.partType === "non_3d" ? "non_3d" : "3d_print") as "3d_print" | "non_3d",
+        otherPartCategory: it.otherPartCategory || null,
+        unitPrice:
+          it.unitPrice !== undefined && it.unitPrice !== null ? Number(it.unitPrice) : null,
+        partNotes: it.partNotes || null,
+        modelWeight: Number(it.modelWeight) || 0,
+        printingTime: Number(it.printingTime) || 0,
+        selectedMaterialId: it.selectedMaterialId || null,
+        customPricePerGram: it.customPricePerGram ? Number(it.customPricePerGram) : null,
+        customColor: it.customColor || null,
+        customColorHex: it.customColorHex || null,
+        qtyPart: Number(it.qtyPart) || 1,
+        infill: it.infill || "15",
+        layerHeight: it.layerHeight || "0.20",
+      }));
+
     let resolvedOptions: ProductOption[] = [];
     if (product.options && Array.isArray(product.options) && product.options.length > 0) {
       resolvedOptions = product.options.map((opt, idx) => ({
@@ -855,23 +969,15 @@ export default function ProductCatalogPage() {
         pricingMode: opt.pricingMode || "total_modal",
         items:
           opt.items && Array.isArray(opt.items) && opt.items.length > 0
-            ? opt.items.map((it: any, itIdx: number) => ({
-                id: it.id || `item-${Date.now()}-${itIdx + 1}`,
-                name: it.name || `Item ${itIdx + 1}`,
-                modelWeight: Number(it.modelWeight) || 0,
-                printingTime: Number(it.printingTime) || 0,
-                selectedMaterialId: it.selectedMaterialId || null,
-                customPricePerGram: it.customPricePerGram ? Number(it.customPricePerGram) : null,
-                customColor: it.customColor || null,
-                customColorHex: it.customColorHex || null,
-                qtyPart: Number(it.qtyPart) || 1,
-                infill: it.infill || "15",
-                layerHeight: it.layerHeight || "0.20",
-              }))
+            ? normalizeEditItems(opt.items)
             : [
                 {
                   id: `item-${Date.now()}-1`,
                   name: opt.name || "Item 1",
+                  partType: "3d_print",
+                  otherPartCategory: null,
+                  unitPrice: null,
+                  partNotes: null,
                   modelWeight: opt.modelWeight || product.modelWeight || 100,
                   printingTime: opt.printingTime || product.printingTime || 3.5,
                   selectedMaterialId:
@@ -896,25 +1002,17 @@ export default function ProductCatalogPage() {
         manualPrice: opt.manualPrice ?? product.manualPrice ?? null,
       }));
     } else {
-      const rawItems =
+      const rawItems: ComponentItem[] =
         product.items && Array.isArray(product.items) && product.items.length > 0
-          ? product.items.map((it: any, itIdx: number) => ({
-              id: it.id || `item-${Date.now()}-${itIdx + 1}`,
-              name: it.name || `Item ${itIdx + 1}`,
-              modelWeight: Number(it.modelWeight) || 0,
-              printingTime: Number(it.printingTime) || 0,
-              selectedMaterialId: it.selectedMaterialId || null,
-              customPricePerGram: it.customPricePerGram ? Number(it.customPricePerGram) : null,
-              customColor: it.customColor || null,
-              customColorHex: it.customColorHex || null,
-              qtyPart: Number(it.qtyPart) || 1,
-              infill: it.infill || "15",
-              layerHeight: it.layerHeight || "0.20",
-            }))
+          ? normalizeEditItems(product.items)
           : [
               {
                 id: "item-1",
                 name: product.name || "Item 1",
+                partType: "3d_print",
+                otherPartCategory: null,
+                unitPrice: null,
+                partNotes: null,
                 modelWeight: product.modelWeight || 100,
                 printingTime: product.printingTime || 3.5,
                 selectedMaterialId: product.selectedMaterialId || materials[0]?.id || null,
@@ -1053,18 +1151,64 @@ export default function ProductCatalogPage() {
   };
 
   // Add Item to Active Option
-  const handleAddItem = () => {
+  const handleAddItem = (partType: "3d_print" | "non_3d" = "3d_print") => {
     setFormData((prev) => {
       const nextOptions = [...prev.options];
       const opt = nextOptions[activeOptionIndex];
       if (!opt) return prev;
 
       const nextNum = opt.items.length + 1;
-      const newItem = createDefaultItem(`item-${Date.now()}-${nextNum}`, `Item ${nextNum}`);
+      const defaultName =
+        partType === "non_3d" ? "Magnet Neodymium" : `Part 3D ${nextNum}`;
+      const newItem = createDefaultItem(
+        `item-${Date.now()}-${nextNum}`,
+        defaultName,
+        partType
+      );
 
       nextOptions[activeOptionIndex] = {
         ...opt,
         items: [...opt.items, newItem],
+      };
+
+      return { ...prev, options: nextOptions };
+    });
+  };
+
+  // Switch Item Type between 3D Print Part and Non-3D Accessory Part
+  const handleSwitchItemType = (itemIdx: number, newType: "3d_print" | "non_3d") => {
+    setFormData((prev) => {
+      const nextOptions = [...prev.options];
+      const opt = nextOptions[activeOptionIndex];
+      if (!opt) return prev;
+
+      const nextItems = [...opt.items];
+      const targetItem = nextItems[itemIdx];
+      if (!targetItem || (targetItem.partType || "3d_print") === newType) return prev;
+
+      if (newType === "non_3d") {
+        nextItems[itemIdx] = {
+          ...targetItem,
+          partType: "non_3d",
+          otherPartCategory: targetItem.otherPartCategory || "Magnet",
+          unitPrice: targetItem.unitPrice ?? 1000,
+          partNotes: targetItem.partNotes || "",
+          modelWeight: 0,
+          printingTime: 0,
+        };
+      } else {
+        nextItems[itemIdx] = {
+          ...targetItem,
+          partType: "3d_print",
+          selectedMaterialId: targetItem.selectedMaterialId || materials[0]?.id || null,
+          modelWeight: Number(targetItem.modelWeight) > 0 ? targetItem.modelWeight : 50,
+          printingTime: Number(targetItem.printingTime) > 0 ? targetItem.printingTime : 2.5,
+        };
+      }
+
+      nextOptions[activeOptionIndex] = {
+        ...opt,
+        items: nextItems,
       };
 
       return { ...prev, options: nextOptions };
@@ -1105,22 +1249,34 @@ export default function ProductCatalogPage() {
         const optTime = costs?.totalTime || 0;
         const optQty = costs?.totalQty || 1;
 
-        const processedItems = (opt.items || []).map((it, itemIdx) => ({
-          id: it.id || `item-${Date.now()}-${itemIdx}`,
-          name: it.name || `Part ${itemIdx + 1}`,
-          selectedMaterialId: it.selectedMaterialId || null,
-          customPricePerGram:
-            it.customPricePerGram !== "" && it.customPricePerGram !== null && it.customPricePerGram !== undefined
+        const processedItems = (opt.items || []).map((it, itemIdx) => {
+          const isNon3D = it.partType === "non_3d";
+          return {
+            id: it.id || `item-${Date.now()}-${itemIdx}`,
+            name: it.name || (isNon3D ? `Part Tambahan ${itemIdx + 1}` : `Part ${itemIdx + 1}`),
+            partType: isNon3D ? "non_3d" : "3d_print",
+            otherPartCategory: isNon3D ? it.otherPartCategory || "Lainnya" : null,
+            unitPrice: isNon3D
+              ? it.unitPrice !== "" && it.unitPrice !== null && it.unitPrice !== undefined
+                ? Number(it.unitPrice)
+                : 0
+              : null,
+            partNotes: isNon3D ? it.partNotes || null : null,
+            selectedMaterialId: isNon3D ? null : it.selectedMaterialId || null,
+            customPricePerGram: isNon3D
+              ? null
+              : it.customPricePerGram !== "" && it.customPricePerGram !== null && it.customPricePerGram !== undefined
               ? Number(it.customPricePerGram)
               : null,
-          customColor: it.customColor || null,
-          customColorHex: it.customColorHex || null,
-          modelWeight: Number(it.modelWeight) || 0,
-          printingTime: Number(it.printingTime) || 0,
-          qtyPart: Math.max(1, Number(it.qtyPart) || 1),
-          infill: it.infill || "15",
-          layerHeight: it.layerHeight || "0.20",
-        }));
+            customColor: isNon3D ? null : it.customColor || null,
+            customColorHex: isNon3D ? null : it.customColorHex || null,
+            modelWeight: isNon3D ? 0 : Number(it.modelWeight) || 0,
+            printingTime: isNon3D ? 0 : Number(it.printingTime) || 0,
+            qtyPart: Math.max(1, Number(it.qtyPart) || 1),
+            infill: it.infill || "15",
+            layerHeight: it.layerHeight || "0.20",
+          };
+        });
 
         return {
           id: opt.id || `opt-${idx + 1}`,
@@ -1136,6 +1292,8 @@ export default function ProductCatalogPage() {
           failureRatePercent: costs?.failureRatePct,
           packagingCost: Number(opt.packagingCost) || 0,
           hardwareCost: Number(opt.hardwareCost) || 0,
+          otherPartsCost: Number(costs?.otherPartsCost) || 0,
+          totalHardwareCost: Number(costs?.totalHardwareCost) || 0,
           marginMode: opt.marginMode || "margin",
           marginPercent: Math.round(Number(costs?.realMargin ?? opt.marginPercent ?? 60)),
           taxRate: Number(opt.taxRate) || 0,
@@ -1246,15 +1404,72 @@ export default function ProductCatalogPage() {
     setTimeout(() => setCopiedDescription(false), 2000);
   };
 
+  // Helper to build order URL with complete product & option costs (including non-3D parts)
+  const buildOrderUrl = (product: Product, opt?: ProductOption | null, optIdx = 0) => {
+    const sku = opt?.sku || product.sku || "";
+    const weight = opt?.modelWeight || product.modelWeight || 125;
+    const time = opt?.printingTime || product.printingTime || 4.5;
+    const price =
+      opt?.finalPrice ||
+      opt?.manualPrice ||
+      product.finalPrice ||
+      product.manualPrice ||
+      0;
+    const qtyPart = opt?.qtyPart || product.qtyPart || 1;
+    const infill = product.infill || "15%";
+    const layerHeight = product.layerHeight || "0.20";
+    const imageUrl = product.imageUrl || "";
+    const packCost = Number(opt?.packagingCost ?? product.packagingCost ?? 0) || 0;
+    const itemsList = Array.isArray(opt?.items) ? opt!.items : Array.isArray(product.items) ? product.items : [];
+    const non3dSum = itemsList.reduce((acc, it) => {
+      if (it.partType === "non_3d") {
+        return acc + (Math.max(0, Number(it.unitPrice || 0)) * Math.max(1, Number(it.qtyPart || 1)));
+      }
+      return acc;
+    }, 0);
+    const totalHdwCost =
+      opt?.totalHardwareCost !== undefined && opt?.totalHardwareCost !== null
+        ? Number(opt.totalHardwareCost) || 0
+        : (Number(opt?.hardwareCost) || 0) + (Number(opt?.otherPartsCost) || non3dSum);
+
+    const optName =
+      opt?.name && opt.name !== "Default" && opt.name !== "Opsi 1"
+        ? `${product.name} (${opt.name})`
+        : opt && Array.isArray(product.options) && product.options.length > 1
+        ? `${product.name} (${opt.name || `Opsi ${optIdx + 1}`})`
+        : product.name;
+
+    return `/orders?openNew=true&modelName=${encodeURIComponent(
+      optName
+    )}&sku=${encodeURIComponent(
+      sku !== "-" ? sku : ""
+    )}&weight=${weight}&time=${time}&price=${price}&imageUrl=${encodeURIComponent(
+      imageUrl
+    )}&qtyPart=${qtyPart}&infill=${encodeURIComponent(
+      infill
+    )}&layerHeight=${encodeURIComponent(
+      layerHeight
+    )}&packagingCost=${packCost}&hardwareCost=${totalHdwCost}`;
+  };
+
   // Copy product specs to clipboard
   const handleCopySpecs = (p: Product) => {
+    const itemsList = Array.isArray(p.items) ? p.items : [];
+    const non3dParts = itemsList.filter((it) => it.partType === "non_3d");
+    const non3dLine =
+      non3dParts.length > 0
+        ? `Part Tambahan: ${non3dParts
+            .map((it) => `${it.name || it.otherPartCategory || "Part"} (${it.qtyPart || 1} pcs)`)
+            .join(", ")}\n`
+        : "";
+
     const text = `📦 *${p.name}*
 SKU: ${p.sku || "-"}
 Kategori: ${p.category || "General"}
 Berat Model: ${p.modelWeight}g
 Durasi Cetak: ${p.printingTime} jam
 Komponen Parts: ${p.qtyPart || 1} pcs
-Harga Jual: ${formatIDR(p.finalPrice)}
+${non3dLine}Harga Jual: ${formatIDR(p.finalPrice)}
 ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref: ${p.referenceLink}` : ""}`;
 
     navigator.clipboard.writeText(text);
@@ -1591,6 +1806,17 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                           {product.items && product.items.length === 1 && (() => {
                             const singleIt = product.items[0];
                             if (!singleIt) return null;
+                            if (singleIt.partType === "non_3d") {
+                              return (
+                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-cyan-500/10 border border-cyan-500/30 text-[10px] text-cyan-300 font-sans font-semibold">
+                                  <Puzzle className="w-3 h-3 shrink-0" />
+                                  <span className="truncate max-w-[140px]">
+                                    {singleIt.otherPartCategory || "Part Tambahan"} ({formatIDR(Number(singleIt.unitPrice || 0))}/pcs)
+                                  </span>
+                                </span>
+                              );
+                            }
+
                             const itemMat = materials.find((m) => m.id === singleIt.selectedMaterialId);
                             const colorHex = itemMat?.colorHex || singleIt.customColorHex || (singleIt.customColor ? "#a855f7" : null);
                             const colorLabel = itemMat
@@ -1611,6 +1837,13 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                               </span>
                             );
                           })()}
+
+                          {product.items && product.items.length > 1 && product.items.some((it) => it.partType === "non_3d") && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-sans">
+                              <Puzzle className="w-3 h-3" />
+                              +{product.items.filter((it) => it.partType === "non_3d").length} Part Lain
+                            </span>
+                          )}
 
                           {hasMultipleItems && (
                             <button
@@ -1670,35 +1903,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                               if (product.options && product.options.length > 1) {
                                 setOrderOptionModalProduct(product);
                               } else {
-                                const opt = product.options?.[0];
-                                const sku = opt?.sku || product.sku || "";
-                                const weight = opt?.modelWeight || product.modelWeight || 125;
-                                const time = opt?.printingTime || product.printingTime || 4.5;
-                                const price =
-                                  opt?.finalPrice ||
-                                  opt?.manualPrice ||
-                                  product.finalPrice ||
-                                  product.manualPrice ||
-                                  0;
-                                const qtyPart = opt?.qtyPart || product.qtyPart || 1;
-                                const infill = product.infill || "15%";
-                                const layerHeight = product.layerHeight || "0.20";
-                                const imageUrl = product.imageUrl || "";
-                                const optName =
-                                  opt?.name && opt.name !== "Default" && opt.name !== "Opsi 1"
-                                    ? `${product.name} (${opt.name})`
-                                    : product.name;
-                                router.push(
-                                  `/orders?openNew=true&modelName=${encodeURIComponent(
-                                    optName
-                                  )}&sku=${encodeURIComponent(
-                                    sku
-                                  )}&weight=${weight}&time=${time}&price=${price}&imageUrl=${encodeURIComponent(
-                                    imageUrl
-                                  )}&qtyPart=${qtyPart}&infill=${encodeURIComponent(
-                                    infill
-                                  )}&layerHeight=${encodeURIComponent(layerHeight)}`
-                                );
+                                router.push(buildOrderUrl(product, product.options?.[0], 0));
                               }
                             }}
                             className="bg-rose-600/25 hover:bg-rose-600/40 text-rose-300 hover:text-rose-200 border border-rose-500/30 px-3 py-1.5 rounded-xl transition-all active:scale-95 flex items-center gap-1.5 text-xs font-bold shadow-sm"
@@ -1721,6 +1926,38 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                           </p>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {product.items!.map((it, idx) => {
+                              if (it.partType === "non_3d") {
+                                const unitP = Number(it.unitPrice || 0);
+                                const qP = Math.max(1, Number(it.qtyPart || 1));
+                                return (
+                                  <div
+                                    key={it.id || idx}
+                                    className="bg-slate-950 border border-cyan-500/30 rounded-xl p-2.5 text-xs flex justify-between items-center"
+                                  >
+                                    <div className="min-w-0 pr-2">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <div className="font-bold text-white truncate max-w-[130px]">
+                                          {it.name || `Part Tambahan ${idx + 1}`}
+                                        </div>
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-[10px] text-cyan-300 font-semibold shrink-0">
+                                          <Puzzle className="w-2.5 h-2.5" />
+                                          <span className="truncate max-w-[90px]">
+                                            {it.otherPartCategory || "Part Lain"}
+                                          </span>
+                                        </span>
+                                      </div>
+                                      <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                        {formatIDR(unitP)}/pcs • Sub: {formatIDR(unitP * qP)}
+                                        {it.partNotes ? ` • ${it.partNotes}` : ""}
+                                      </div>
+                                    </div>
+                                    <span className="text-[10px] bg-slate-900 text-cyan-300 font-mono font-bold px-2 py-0.5 rounded border border-slate-800 shrink-0">
+                                      {qP} pcs
+                                    </span>
+                                  </div>
+                                );
+                              }
+
                               const itemMat = materials.find((m) => m.id === it.selectedMaterialId);
                               const colorHex = itemMat?.colorHex || it.customColorHex || (it.customColor ? "#a855f7" : "#64748b");
                               const colorLabel = itemMat
@@ -1998,7 +2235,9 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                       {formatIDR(detailCosts ? detailCosts.packagingTotal : Number(activeDetailOption.packagingCost || 0))}
                     </span>
                     <span className="text-[10px] text-slate-500 font-mono">
-                      Box + Aksesoris
+                      {detailCosts && detailCosts.otherPartsCost > 0
+                        ? `Box + Part Lain (${formatIDR(detailCosts.otherPartsCost)})`
+                        : "Box + Aksesoris"}
                     </span>
                   </div>
 
@@ -2037,8 +2276,38 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                   <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider block">
                     Komponen Parts ({detailItems.length} Bagian)
                   </span>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                     {detailItems.map((it, idx) => {
+                      if (it.partType === "non_3d") {
+                        const unitP = Number(it.unitPrice || 0);
+                        const qP = Math.max(1, Number(it.qtyPart || 1));
+                        return (
+                          <div
+                            key={it.id || idx}
+                            className="bg-slate-900/80 p-2.5 rounded-xl border border-cyan-500/30 flex items-center justify-between text-xs"
+                          >
+                            <div className="min-w-0 pr-2">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <p className="font-bold text-slate-200 truncate">
+                                  {it.name || `Part Tambahan ${idx + 1}`}
+                                </p>
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-300 shrink-0">
+                                  <Puzzle className="w-3 h-3" />
+                                  <span>{it.otherPartCategory || "Part Lain"}</span>
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                {formatIDR(unitP)}/pcs • Subtotal {formatIDR(unitP * qP)}
+                                {it.partNotes ? ` • ${it.partNotes}` : ""}
+                              </p>
+                            </div>
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-cyan-950/60 border border-cyan-500/30 text-cyan-300 shrink-0">
+                              {qP} pcs
+                            </span>
+                          </div>
+                        );
+                      }
+
                       const itemMat = materials.find((m) => m.id === it.selectedMaterialId);
                       const colorHex = itemMat?.colorHex || it.customColorHex || (it.customColor ? "#a855f7" : "#64748b");
                       const colorLabel = itemMat
@@ -2195,31 +2464,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                   </button>
 
                   <Link
-                    href={`/orders?openNew=true&modelName=${encodeURIComponent(
-                      detailOptions.length > 1
-                        ? `${selectedProductDetail.name} (${activeDetailOption.name || `Opsi ${detailActiveOptionIndex + 1}`})`
-                        : selectedProductDetail.name
-                    )}&sku=${encodeURIComponent(
-                      activeDetailOption.sku || selectedProductDetail.sku || ""
-                    )}&weight=${
-                      activeDetailOption.modelWeight || selectedProductDetail.modelWeight || 125
-                    }&time=${
-                      activeDetailOption.printingTime || selectedProductDetail.printingTime || 4.5
-                    }&price=${
-                      activeDetailOption.finalPrice ||
-                      activeDetailOption.manualPrice ||
-                      selectedProductDetail.finalPrice ||
-                      selectedProductDetail.manualPrice ||
-                      0
-                    }&imageUrl=${encodeURIComponent(
-                      selectedProductDetail.imageUrl || ""
-                    )}&qtyPart=${
-                      activeDetailOption.qtyPart || selectedProductDetail.qtyPart || 1
-                    }&infill=${encodeURIComponent(
-                      selectedProductDetail.infill || "15%"
-                    )}&layerHeight=${encodeURIComponent(
-                      selectedProductDetail.layerHeight || "0.20"
-                    )}`}
+                    href={buildOrderUrl(selectedProductDetail, activeDetailOption, detailActiveOptionIndex)}
                     className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-lg shadow-rose-600/30 transition-all flex items-center gap-1.5"
                   >
                     <ShoppingCart className="w-3.5 h-3.5" />
@@ -2283,17 +2528,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                   <div
                     key={opt.id || idx}
                     onClick={() => {
-                      const url = `/orders?openNew=true&modelName=${encodeURIComponent(
-                        `${orderOptionModalProduct.name} (${optName})`
-                      )}&sku=${encodeURIComponent(
-                        optSku !== "-" ? optSku : ""
-                      )}&weight=${optWeight}&time=${optTime}&price=${optPrice}&imageUrl=${encodeURIComponent(
-                        orderOptionModalProduct.imageUrl || ""
-                      )}&qtyPart=${optParts}&infill=${encodeURIComponent(
-                        orderOptionModalProduct.infill || "15%"
-                      )}&layerHeight=${encodeURIComponent(
-                        orderOptionModalProduct.layerHeight || "0.20"
-                      )}`;
+                      const url = buildOrderUrl(orderOptionModalProduct, opt, idx);
                       setOrderOptionModalProduct(null);
                       router.push(url);
                     }}
@@ -2934,27 +3169,38 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
 
                   {/* Components List for Active Option */}
                   <div className="space-y-3 pt-2 border-t border-slate-800">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div>
                         <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block">
                           Komponen Part ({currentOption.items.length} Bagian)
                         </span>
                         <span className="text-[10px] text-slate-500">
-                          Pilih spul filamen dari stok atau input harga kustom per gram
+                          Tambahkan part 3D Printing atau part tambahan lain (Magnet, Gantungan Kunci, Baut, dll.)
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleAddItem}
-                        className="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-[10px] font-bold flex items-center gap-1 transition-all"
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>Tambah Part</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleAddItem("3d_print")}
+                          className="px-2.5 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer"
+                        >
+                          <Printer className="w-3 h-3" />
+                          <span>+ Part 3D Print</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAddItem("non_3d")}
+                          className="px-2.5 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer"
+                        >
+                          <PackagePlus className="w-3 h-3" />
+                          <span>+ Part Lain (Magnet, Gantungan, dll)</span>
+                        </button>
+                      </div>
                     </div>
 
                     <div className="space-y-2.5">
                       {currentOption.items.map((item, itIdx) => {
+                        const isNon3D = item.partType === "non_3d";
                         const selectedMat = materials.find((m) => m.id === item.selectedMaterialId);
                         const effectivePpg =
                           Number(item.customPricePerGram) > 0
@@ -2964,229 +3210,412 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                             : 150;
                         const partWeightTotal = (Number(item.modelWeight) || 0) * (Number(item.qtyPart) || 1);
                         const partMatCostTotal = partWeightTotal * effectivePpg;
+                        const otherPartUnitPrice = Math.max(0, Number(item.unitPrice) || 0);
+                        const otherPartQty = Math.max(1, Number(item.qtyPart) || 1);
+                        const otherPartSubtotal = otherPartUnitPrice * otherPartQty;
 
                         return (
                           <div
                             key={item.id || itIdx}
-                            className="bg-slate-900/90 p-3 rounded-2xl border border-slate-800 space-y-2.5"
+                            className={`bg-slate-900/90 p-3 rounded-2xl border space-y-2.5 ${
+                              isNon3D ? "border-cyan-500/30" : "border-slate-800"
+                            }`}
                           >
-                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-start">
-                              {/* Part Name */}
-                              <div className="sm:col-span-4">
-                                <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
-                                  Nama Bagian / Part
-                                </label>
-                                <input
-                                  type="text"
-                                  placeholder="Contoh: Bodi Utama / Tutup"
-                                  value={item.name}
-                                  onChange={(e) =>
-                                    handleItemChange(itIdx, "name", e.target.value)
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500"
-                                />
-                              </div>
-
-                              {/* Material / Spool Selector */}
-                              <div className={item.selectedMaterialId ? "sm:col-span-5" : "sm:col-span-4"}>
-                                <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
-                                  Pilihan Spul Filamen Stok
-                                </label>
-                                <select
-                                  value={item.selectedMaterialId || ""}
-                                  onChange={(e) =>
-                                    handleItemChange(
-                                      itIdx,
-                                      "selectedMaterialId",
-                                      e.target.value ? e.target.value : null
-                                    )
-                                  }
-                                  className="w-full px-2 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500 truncate"
-                                >
-                                  <option value="">
-                                    Kustom Filamen
-                                  </option>
-                                  {materials.map((m) => (
-                                    <option key={m.id} value={m.id}>
-                                      {m.brand} {m.materialType} • {m.color} (@ Rp {Math.round(m.pricePerGram || 150)}/g)
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-
-                              {/* Jika Spool Dipilih dari Stok: Badge Warna & Harga */}
-                              {item.selectedMaterialId && (
-                                <div className="sm:col-span-3 pt-3.5">
-                                  <div className="flex items-center gap-1.5 text-xs font-mono text-emerald-400 bg-slate-950 px-2.5 py-1.5 rounded-xl border border-slate-800">
-                                    <span
-                                      className="w-3 h-3 rounded-full border border-white/20 inline-block shrink-0 shadow-xs"
-                                      style={{ backgroundColor: selectedMat?.colorHex || '#10b981' }}
-                                    />
-                                    <span className="truncate text-[11px] font-medium text-slate-300">
-                                      {selectedMat?.color || "Spool"} (Rp {Math.round(effectivePpg)}/g)
-                                    </span>
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* Jika Kustom Filamen: Harga per gram */}
-                              {!item.selectedMaterialId && (
-                                <div className="sm:col-span-4">
-                                  <label className="block text-[9px] font-bold text-amber-400 uppercase mb-0.5">
-                                    Harga / Gram (Rp)
-                                  </label>
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    placeholder="150"
-                                    value={item.customPricePerGram ?? ""}
-                                    onChange={(e) =>
-                                      handleItemChange(
-                                        itIdx,
-                                        "customPricePerGram",
-                                        parseNumInput(e.target.value)
-                                      )
-                                    }
-                                    className="w-full px-2.5 py-1.5 text-xs font-mono rounded-xl bg-slate-950 border border-amber-500/40 text-amber-300 focus:outline-none"
-                                  />
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Opsi Warna Filamen jika Pilihan Spul di Kustom */}
-                            {!item.selectedMaterialId && (
-                              <div className="p-2.5 rounded-xl bg-slate-950/80 border border-purple-500/30 flex flex-col sm:flex-row items-start sm:items-center gap-2">
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse" />
-                                  <label className="text-[10px] font-bold text-purple-300 uppercase tracking-wide">
-                                    Warna Filamen:
-                                  </label>
-                                </div>
-
-                                <div className="flex items-center gap-2 flex-1 w-full sm:w-auto">
-                                  {/* Color picker */}
-                                  <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 shrink-0">
-                                    <input
-                                      type="color"
-                                      value={item.customColorHex || "#64748b"}
-                                      onChange={(e) => handleItemChange(itIdx, "customColorHex", e.target.value)}
-                                      className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
-                                      title="Pilih warna hex filamen"
-                                    />
-                                    <span className="text-[10px] font-mono text-slate-300 uppercase">
-                                      {item.customColorHex || "#64748B"}
-                                    </span>
-                                  </div>
-
-                                  {/* Nama Warna text input */}
-                                  <input
-                                    type="text"
-                                    placeholder="Nama Warna (cth: Hitam Doff, Putih, Silk Gold)"
-                                    value={item.customColor || ""}
-                                    onChange={(e) => handleItemChange(itIdx, "customColor", e.target.value)}
-                                    className="flex-1 px-2.5 py-1 text-xs rounded-lg bg-slate-900 border border-slate-700 text-white placeholder:text-slate-500 focus:outline-none focus:border-purple-500"
-                                  />
-
-                                  {/* Quick Presets */}
-                                  <div className="hidden md:flex items-center gap-1">
-                                    {[
-                                      { name: "Hitam", hex: "#1e293b" },
-                                      { name: "Putih", hex: "#f8fafc" },
-                                      { name: "Abu", hex: "#94a3b8" },
-                                      { name: "Merah", hex: "#ef4444" },
-                                      { name: "Biru", hex: "#3b82f6" },
-                                      { name: "Gold", hex: "#eab308" },
-                                    ].map((c) => (
-                                      <button
-                                        key={c.name}
-                                        type="button"
-                                        onClick={() => {
-                                          handleItemChange(itIdx, "customColor", c.name);
-                                          handleItemChange(itIdx, "customColorHex", c.hex);
-                                        }}
-                                        className="w-4 h-4 rounded-full border border-white/20 transition-transform hover:scale-125"
-                                        style={{ backgroundColor: c.hex }}
-                                        title={`Set ${c.name}`}
-                                      />
-                                    ))}
-                                  </div>
-                                </div>
-                              </div>
-                            )}
-
-                            {/* Weight, Duration, Qty & Subtotal Row */}
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-center bg-slate-950/60 p-2 rounded-xl border border-slate-800/60">
-                              <div>
-                                <span className="text-[9px] text-slate-500 font-bold block uppercase">
-                                  Berat Part (gram)
+                            {/* Part Type Switcher Header */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] font-mono font-bold text-slate-500 mr-1">
+                                  #{itIdx + 1}
                                 </span>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="0.5"
-                                  placeholder="0"
-                                  value={item.modelWeight ?? ""}
-                                  onChange={(e) =>
-                                    handleItemChange(itIdx, "modelWeight", parseNumInput(e.target.value))
-                                  }
-                                  className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-900 border border-slate-800 text-white"
-                                />
-                              </div>
-
-                              <div>
-                                <span className="text-[9px] text-slate-500 font-bold block uppercase">
-                                  Durasi Cetak (jam)
-                                </span>
-                                <input
-                                  type="number"
-                                  step="0.1"
-                                  min="0"
-                                  placeholder="0"
-                                  value={item.printingTime ?? ""}
-                                  onChange={(e) =>
-                                    handleItemChange(itIdx, "printingTime", parseNumInput(e.target.value))
-                                  }
-                                  className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-900 border border-slate-800 text-white"
-                                />
-                              </div>
-
-                              <div>
-                                <span className="text-[9px] text-slate-500 font-bold block uppercase">
-                                  Jumlah (Qty Pcs)
-                                </span>
-                                <input
-                                  type="number"
-                                  min="1"
-                                  placeholder="1"
-                                  value={item.qtyPart ?? ""}
-                                  onChange={(e) =>
-                                    handleItemChange(itIdx, "qtyPart", parseNumInput(e.target.value))
-                                  }
-                                  className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-900 border border-slate-800 text-white"
-                                />
-                              </div>
-
-                              <div className="flex items-center justify-between pl-1">
-                                <div>
-                                  <span className="text-[9px] text-slate-500 font-bold block uppercase">
-                                    Subtotal Bahan
-                                  </span>
-                                  <span className="font-mono font-bold text-xs text-rose-300">
-                                    {formatIDR(partMatCostTotal)}
-                                  </span>
-                                </div>
-                                {currentOption.items.length > 1 && (
+                                <div className="inline-flex bg-slate-950 p-0.5 rounded-lg border border-slate-800">
                                   <button
                                     type="button"
-                                    onClick={() => handleRemoveItem(itIdx)}
-                                    className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors"
-                                    title="Hapus Bagian"
+                                    onClick={() => handleSwitchItemType(itIdx, "3d_print")}
+                                    className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                      !isNon3D
+                                        ? "bg-rose-600 text-white shadow-xs"
+                                        : "text-slate-400 hover:text-slate-200"
+                                    }`}
                                   >
-                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <Printer className="w-3 h-3" />
+                                    <span>3D Printing Part</span>
                                   </button>
-                                )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSwitchItemType(itIdx, "non_3d")}
+                                    className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                      isNon3D
+                                        ? "bg-cyan-600 text-white shadow-xs"
+                                        : "text-slate-400 hover:text-slate-200"
+                                    }`}
+                                  >
+                                    <Puzzle className="w-3 h-3" />
+                                    <span>Part Lain / Aksesoris</span>
+                                  </button>
+                                </div>
                               </div>
+
+                              {currentOption.items.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveItem(itIdx)}
+                                  className="px-2 py-1 text-[10px] font-bold text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
+                                  title="Hapus Bagian"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Hapus</span>
+                                </button>
+                              )}
                             </div>
+
+                            {isNon3D ? (
+                              /* NON-3D PRINTING PART (Magnet, Gantungan Kunci, Baut, Ring, dll) */
+                              <div className="space-y-2.5">
+                                {/* Quick Category Presets */}
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[9px] font-bold text-cyan-400 uppercase tracking-wider mr-0.5">
+                                    Opsi Cepat:
+                                  </span>
+                                  {OTHER_PART_PRESETS.map((preset) => {
+                                    const active =
+                                      (item.otherPartCategory || "Magnet").toLowerCase() ===
+                                      preset.category.toLowerCase();
+                                    return (
+                                      <button
+                                        key={preset.category}
+                                        type="button"
+                                        onClick={() => {
+                                          handleItemChange(itIdx, "otherPartCategory", preset.category);
+                                          const currentName = (item.name || "").trim();
+                                          const isGenericOrPreset =
+                                            !currentName ||
+                                            currentName.startsWith("Item ") ||
+                                            currentName.startsWith("Part ") ||
+                                            OTHER_PART_PRESETS.some((p) => p.defaultName === currentName);
+                                          if (isGenericOrPreset) {
+                                            handleItemChange(itIdx, "name", preset.defaultName);
+                                          }
+                                        }}
+                                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-all border cursor-pointer ${
+                                          active
+                                            ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-200"
+                                            : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700"
+                                        }`}
+                                      >
+                                        {preset.category}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-start">
+                                  {/* Nama Part Tambahan */}
+                                  <div className="sm:col-span-5">
+                                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
+                                      Nama Part Tambahan
+                                    </label>
+                                    <input
+                                      type="text"
+                                      placeholder="Cth: Magnet Neodymium 6x2mm / Ring Gantungan Kunci"
+                                      value={item.name}
+                                      onChange={(e) => handleItemChange(itIdx, "name", e.target.value)}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-cyan-500"
+                                    />
+                                  </div>
+
+                                  {/* Jenis / Kategori Part */}
+                                  <div className="sm:col-span-3">
+                                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
+                                      Kategori Part
+                                    </label>
+                                    <input
+                                      type="text"
+                                      placeholder="Magnet / Keychain / Dll"
+                                      value={item.otherPartCategory || ""}
+                                      onChange={(e) =>
+                                        handleItemChange(itIdx, "otherPartCategory", e.target.value)
+                                      }
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-cyan-300 font-medium focus:outline-none focus:border-cyan-500"
+                                    />
+                                  </div>
+
+                                  {/* Spesifikasi / Ukuran */}
+                                  <div className="sm:col-span-4">
+                                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
+                                      Ukuran / Keterangan (Opsional)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      placeholder={
+                                        OTHER_PART_PRESETS.find(
+                                          (p) => p.category === item.otherPartCategory
+                                        )?.placeholderNotes || "Cth: 6x2mm / Ring O 25mm"
+                                      }
+                                      value={item.partNotes || ""}
+                                      onChange={(e) => handleItemChange(itIdx, "partNotes", e.target.value)}
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-slate-200 focus:outline-none focus:border-cyan-500"
+                                    />
+                                  </div>
+                                </div>
+
+                                {/* Harga Satuan, Qty & Subtotal */}
+                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 items-center bg-slate-950/60 p-2 rounded-xl border border-slate-800/60">
+                                  <div>
+                                    <span className="text-[9px] text-cyan-400 font-bold block uppercase">
+                                      Harga Satuan (Rp / pcs)
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      placeholder="1000"
+                                      value={item.unitPrice ?? ""}
+                                      onChange={(e) =>
+                                        handleItemChange(itIdx, "unitPrice", parseNumInput(e.target.value))
+                                      }
+                                      className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-900 border border-cyan-500/40 text-cyan-200 focus:outline-none focus:border-cyan-400"
+                                    />
+                                  </div>
+
+                                  <div>
+                                    <span className="text-[9px] text-slate-500 font-bold block uppercase">
+                                      Jumlah (Qty Pcs)
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      placeholder="1"
+                                      value={item.qtyPart ?? ""}
+                                      onChange={(e) =>
+                                        handleItemChange(itIdx, "qtyPart", parseNumInput(e.target.value))
+                                      }
+                                      className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-900 border border-slate-800 text-white"
+                                    />
+                                  </div>
+
+                                  <div className="col-span-2 sm:col-span-1 flex items-center justify-between pl-1">
+                                    <div>
+                                      <span className="text-[9px] text-slate-500 font-bold block uppercase">
+                                        Subtotal Part Tambahan
+                                      </span>
+                                      <span className="font-mono font-bold text-xs text-cyan-300">
+                                        {formatIDR(otherPartSubtotal)}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              /* 3D PRINTING PART */
+                              <>
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-start">
+                                  {/* Part Name */}
+                                  <div className="sm:col-span-4">
+                                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
+                                      Nama Bagian / Part
+                                    </label>
+                                    <input
+                                      type="text"
+                                      placeholder="Contoh: Bodi Utama / Tutup"
+                                      value={item.name}
+                                      onChange={(e) =>
+                                        handleItemChange(itIdx, "name", e.target.value)
+                                      }
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500"
+                                    />
+                                  </div>
+
+                                  {/* Material / Spool Selector */}
+                                  <div className={item.selectedMaterialId ? "sm:col-span-5" : "sm:col-span-4"}>
+                                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
+                                      Pilihan Spul Filamen Stok
+                                    </label>
+                                    <select
+                                      value={item.selectedMaterialId || ""}
+                                      onChange={(e) =>
+                                        handleItemChange(
+                                          itIdx,
+                                          "selectedMaterialId",
+                                          e.target.value ? e.target.value : null
+                                        )
+                                      }
+                                      className="w-full px-2 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500 truncate"
+                                    >
+                                      <option value="">
+                                        Kustom Filamen
+                                      </option>
+                                      {materials.map((m) => (
+                                        <option key={m.id} value={m.id}>
+                                          {m.brand} {m.materialType} • {m.color} (@ Rp {Math.round(m.pricePerGram || 150)}/g)
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+
+                                  {/* Jika Spool Dipilih dari Stok: Badge Warna & Harga */}
+                                  {item.selectedMaterialId && (
+                                    <div className="sm:col-span-3 pt-3.5">
+                                      <div className="flex items-center gap-1.5 text-xs font-mono text-emerald-400 bg-slate-950 px-2.5 py-1.5 rounded-xl border border-slate-800">
+                                        <span
+                                          className="w-3 h-3 rounded-full border border-white/20 inline-block shrink-0 shadow-xs"
+                                          style={{ backgroundColor: selectedMat?.colorHex || '#10b981' }}
+                                        />
+                                        <span className="truncate text-[11px] font-medium text-slate-300">
+                                          {selectedMat?.color || "Spool"} (Rp {Math.round(effectivePpg)}/g)
+                                        </span>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* Jika Kustom Filamen: Harga per gram */}
+                                  {!item.selectedMaterialId && (
+                                    <div className="sm:col-span-4">
+                                      <label className="block text-[9px] font-bold text-amber-400 uppercase mb-0.5">
+                                        Harga / Gram (Rp)
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min="1"
+                                        placeholder="150"
+                                        value={item.customPricePerGram ?? ""}
+                                        onChange={(e) =>
+                                          handleItemChange(
+                                            itIdx,
+                                            "customPricePerGram",
+                                            parseNumInput(e.target.value)
+                                          )
+                                        }
+                                        className="w-full px-2.5 py-1.5 text-xs font-mono rounded-xl bg-slate-950 border border-amber-500/40 text-amber-300 focus:outline-none"
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* Opsi Warna Filamen jika Pilihan Spul di Kustom */}
+                                {!item.selectedMaterialId && (
+                                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-purple-500/30 flex flex-col sm:flex-row items-start sm:items-center gap-2">
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse" />
+                                      <label className="text-[10px] font-bold text-purple-300 uppercase tracking-wide">
+                                        Warna Filamen:
+                                      </label>
+                                    </div>
+
+                                    <div className="flex items-center gap-2 flex-1 w-full sm:w-auto">
+                                      {/* Color picker */}
+                                      <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 shrink-0">
+                                        <input
+                                          type="color"
+                                          value={item.customColorHex || "#64748b"}
+                                          onChange={(e) => handleItemChange(itIdx, "customColorHex", e.target.value)}
+                                          className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
+                                          title="Pilih warna hex filamen"
+                                        />
+                                        <span className="text-[10px] font-mono text-slate-300 uppercase">
+                                          {item.customColorHex || "#64748B"}
+                                        </span>
+                                      </div>
+
+                                      {/* Nama Warna text input */}
+                                      <input
+                                        type="text"
+                                        placeholder="Nama Warna (cth: Hitam Doff, Putih, Silk Gold)"
+                                        value={item.customColor || ""}
+                                        onChange={(e) => handleItemChange(itIdx, "customColor", e.target.value)}
+                                        className="flex-1 px-2.5 py-1 text-xs rounded-lg bg-slate-900 border border-slate-700 text-white placeholder:text-slate-500 focus:outline-none focus:border-purple-500"
+                                      />
+
+                                      {/* Quick Presets */}
+                                      <div className="hidden md:flex items-center gap-1">
+                                        {[
+                                          { name: "Hitam", hex: "#1e293b" },
+                                          { name: "Putih", hex: "#f8fafc" },
+                                          { name: "Abu", hex: "#94a3b8" },
+                                          { name: "Merah", hex: "#ef4444" },
+                                          { name: "Biru", hex: "#3b82f6" },
+                                          { name: "Gold", hex: "#eab308" },
+                                        ].map((c) => (
+                                          <button
+                                            key={c.name}
+                                            type="button"
+                                            onClick={() => {
+                                              handleItemChange(itIdx, "customColor", c.name);
+                                              handleItemChange(itIdx, "customColorHex", c.hex);
+                                            }}
+                                            className="w-4 h-4 rounded-full border border-white/20 transition-transform hover:scale-125"
+                                            style={{ backgroundColor: c.hex }}
+                                            title={`Set ${c.name}`}
+                                          />
+                                        ))}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* Weight, Duration, Qty & Subtotal Row */}
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-center bg-slate-950/60 p-2 rounded-xl border border-slate-800/60">
+                                  <div>
+                                    <span className="text-[9px] text-slate-500 font-bold block uppercase">
+                                      Berat Part (gram)
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.5"
+                                      placeholder="0"
+                                      value={item.modelWeight ?? ""}
+                                      onChange={(e) =>
+                                        handleItemChange(itIdx, "modelWeight", parseNumInput(e.target.value))
+                                      }
+                                      className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-900 border border-slate-800 text-white"
+                                    />
+                                  </div>
+
+                                  <div>
+                                    <span className="text-[9px] text-slate-500 font-bold block uppercase">
+                                      Durasi Cetak (jam)
+                                    </span>
+                                    <input
+                                      type="number"
+                                      step="0.1"
+                                      min="0"
+                                      placeholder="0"
+                                      value={item.printingTime ?? ""}
+                                      onChange={(e) =>
+                                        handleItemChange(itIdx, "printingTime", parseNumInput(e.target.value))
+                                      }
+                                      className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-900 border border-slate-800 text-white"
+                                    />
+                                  </div>
+
+                                  <div>
+                                    <span className="text-[9px] text-slate-500 font-bold block uppercase">
+                                      Jumlah (Qty Pcs)
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      placeholder="1"
+                                      value={item.qtyPart ?? ""}
+                                      onChange={(e) =>
+                                        handleItemChange(itIdx, "qtyPart", parseNumInput(e.target.value))
+                                      }
+                                      className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-900 border border-slate-800 text-white"
+                                    />
+                                  </div>
+
+                                  <div className="flex items-center justify-between pl-1">
+                                    <div>
+                                      <span className="text-[9px] text-slate-500 font-bold block uppercase">
+                                        Subtotal Bahan
+                                      </span>
+                                      <span className="font-mono font-bold text-xs text-rose-300">
+                                        {formatIDR(partMatCostTotal)}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              </>
+                            )}
                           </div>
                         );
                       })}
@@ -3269,7 +3698,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
 
                       <div>
                         <label className="block text-[10px] font-bold text-slate-300 uppercase mb-1">
-                          Aksesoris / Hardware (Rp)
+                          Biaya Aksesoris Tambahan (Rp)
                         </label>
                         <input
                           type="number"
@@ -3281,7 +3710,13 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                           className="w-full px-3 py-1.5 text-xs font-mono rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500"
                         />
                         <span className="text-[9px] text-slate-500 mt-0.5 block">
-                          Baut, mur, magnet, per
+                          {currentOptionCosts && currentOptionCosts.otherPartsCost > 0 ? (
+                            <span className="text-cyan-400 font-semibold">
+                              + {formatIDR(currentOptionCosts.otherPartsCost)} dari Komponen Part Lain
+                            </span>
+                          ) : (
+                            "Baut, mur, magnet, gantungan"
+                          )}
                         </span>
                       </div>
                     </div>
@@ -3363,7 +3798,9 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                             {formatIDR(currentOptionCosts.packagingTotal)}
                           </span>
                           <span className="text-[10px] text-slate-400 font-mono">
-                            Box &amp; hardware
+                            {currentOptionCosts.otherPartsCost > 0
+                              ? `Box + Part Lain (${formatIDR(currentOptionCosts.otherPartsCost)})`
+                              : "Box & hardware"}
                           </span>
                         </div>
 
