@@ -70,6 +70,8 @@ export interface DemoOrder {
   modelImageUrl?: string | null;
   batchId?: string | null;
   errorMessage?: string | null;
+  components?: any[];
+  packaging?: any;
   createdAt: string;
   updatedAt: string;
   items?: DemoOrderItem[];

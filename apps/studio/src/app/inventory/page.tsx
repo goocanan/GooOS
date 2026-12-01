@@ -197,6 +197,7 @@ interface AssetItem {
   id: string;
   name: string;
   category: string;
+  partCategory?: string | null;
   quantity: number;
   price: number;
   notes: string | null;
@@ -501,10 +502,12 @@ export default function InventoryPage() {
   });
   const [syncFilamentTx, setSyncFilamentTx] = useState(true);
 
-  // Packaging Form
+  // Packaging & Component Part Form
+  const [assetTypeFilter, setAssetTypeFilter] = useState<"all" | "packing" | "part">("all");
   const [packagingForm, setPackagingForm] = useState({
     name: "",
-    category: "packing" as "packing" | "production",
+    category: "packing" as "packing" | "part" | "production",
+    partCategory: "cardboard",
     size: "",
     quantity: "20",
     price: "1500",
@@ -513,6 +516,9 @@ export default function InventoryPage() {
     productLink: "",
   });
   const [syncPackagingTx, setSyncPackagingTx] = useState(true);
+  const [editingAsset, setEditingAsset] = useState<AssetItem | null>(null);
+  const [editAssetQty, setEditAssetQty] = useState<string>("");
+  const [editAssetPrice, setEditAssetPrice] = useState<string>("");
 
   const triggerSuccess = (msg: string) => {
     setSuccessMsg(msg);
@@ -716,22 +722,35 @@ export default function InventoryPage() {
   }, [groupedFilaments]);
 
   const packagingAssets = useMemo(() => {
-    return assets.filter(
-      (a) =>
-        a.category?.toLowerCase() === "packing" ||
-        a.category?.toLowerCase() === "packaging" ||
-        a.category?.toLowerCase() === "production"
-    );
+    return assets.filter((a) => {
+      const cat = (a.category || "").toLowerCase();
+      return (
+        cat === "packing" ||
+        cat === "packaging" ||
+        cat === "part" ||
+        cat === "parts" ||
+        cat === "production"
+      );
+    });
   }, [assets]);
 
   const filteredAssets = useMemo(() => {
-    return packagingAssets.filter(
-      (a) =>
+    return packagingAssets.filter((a) => {
+      const cat = (a.category || "").toLowerCase();
+      if (assetTypeFilter === "packing" && !["packing", "packaging", "production"].includes(cat)) {
+        return false;
+      }
+      if (assetTypeFilter === "part" && !["part", "parts"].includes(cat)) {
+        return false;
+      }
+      return (
         search === "" ||
         a.name.toLowerCase().includes(search.toLowerCase()) ||
+        (a.partCategory && a.partCategory.toLowerCase().includes(search.toLowerCase())) ||
         (a.size && a.size.toLowerCase().includes(search.toLowerCase()))
-    );
-  }, [packagingAssets, search]);
+      );
+    });
+  }, [packagingAssets, search, assetTypeFilter]);
 
   // Overall Filament Valuation & Weight Analytics
   const filamentStats = useMemo(() => {
@@ -839,11 +858,11 @@ export default function InventoryPage() {
     }
   };
 
-  // Submit Packaging
+  // Submit Packaging / Component Part
   const handleSubmitPackaging = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!packagingForm.name) {
-      alert("Nama barang kemasan / produksi wajib diisi!");
+      alert("Nama barang kemasan / part komponen wajib diisi!");
       return;
     }
 
@@ -853,6 +872,7 @@ export default function InventoryPage() {
       const payload = {
         name: packagingForm.name,
         category: packagingForm.category,
+        partCategory: packagingForm.partCategory || null,
         size: packagingForm.size || null,
         quantity: numQty,
         price: numPrice,
@@ -868,15 +888,52 @@ export default function InventoryPage() {
         body: JSON.stringify(payload),
       });
       const json = await res.json();
-      if (!json.success) throw new Error(json.error || "Gagal menyimpan aset kemasan");
+      if (!json.success) throw new Error(json.error || "Gagal menyimpan aset stok");
 
       triggerSuccess(
-        `Aset ${payload.name} berhasil disimpan${
+        `Stok ${payload.name} (${numQty} pcs) berhasil disimpan${
           syncPackagingTx && numPrice > 0 ? " dan otomatis tercatat di Buku Kas!" : "!"
         }`
       );
       setShowPackagingModal(false);
       loadData();
+    } catch (err: any) {
+      alert("Error: " + err.message);
+    }
+  };
+
+  const handleUpdateAssetStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAsset) return;
+    try {
+      const nextQty = Math.max(0, parseInt(editAssetQty, 10) || 0);
+      const nextPrice = Math.max(0, parseFloat(editAssetPrice) || 0);
+      const res = await fetch(`/api/flow/assets/${editingAsset.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quantity: nextQty, price: nextPrice }),
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || "Gagal update stok");
+      setAssets((prev) =>
+        prev.map((a) => (a.id === editingAsset.id ? { ...a, quantity: nextQty, price: nextPrice } : a))
+      );
+      triggerSuccess(`Stok "${editingAsset.name}" diperbarui menjadi ${nextQty} unit!`);
+      setEditingAsset(null);
+    } catch (err: any) {
+      alert("Error: " + err.message);
+    }
+  };
+
+  const handleDeleteAsset = async (asset: AssetItem) => {
+    if (blockDemoAction("Hapus Stok Part / Packaging")) return;
+    if (!confirm(`Hapus "${asset.name}" dari daftar stok?`)) return;
+    try {
+      const res = await fetch(`/api/flow/assets/${asset.id}`, { method: "DELETE" });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || "Gagal menghapus stok");
+      setAssets((prev) => prev.filter((a) => a.id !== asset.id));
+      triggerSuccess(`"${asset.name}" dihapus dari inventaris.`);
     } catch (err: any) {
       alert("Error: " + err.message);
     }
@@ -1072,7 +1129,7 @@ export default function InventoryPage() {
                     : "text-slate-400 hover:text-white"
                 }`}
               >
-                📦 Aset Packaging ({packagingAssets.length})
+                📦 Kemasan &amp; Part ({packagingAssets.length})
               </button>
             </div>
 
@@ -1098,13 +1155,13 @@ export default function InventoryPage() {
             </button>
             <button
               onClick={() => {
-                if (blockDemoAction("Tambah Aset Kemasan")) return;
+                if (blockDemoAction("Tambah Stok Kemasan / Part Komponen")) return;
                 setShowPackagingModal(true);
               }}
               className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm"
             >
               <Boxes className="w-3.5 h-3.5 text-amber-400" />
-              <span>+ Aset Kemasan</span>
+              <span>+ Kemasan / Part</span>
             </button>
             <button
               onClick={() => {
@@ -2054,48 +2111,122 @@ export default function InventoryPage() {
             </div>
 
             <div className="bg-slate-900/60 rounded-3xl border border-slate-800 overflow-hidden shadow-xl">
-              <div className="p-4 border-b border-slate-800 flex justify-between items-center">
+              <div className="p-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <input
                   type="text"
-                  placeholder="Cari kardus packaging, mail wrap, zip pouch..."
+                  placeholder="Cari kardus, bubblewrap, mail wrap, magnet, gantungan kunci..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="max-w-md w-full px-4 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 focus:outline-none"
                 />
-                <span className="text-xs text-slate-400 font-medium">
-                  {filteredAssets.length} Aset Kemasan
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: "all", label: "Semua" },
+                    { id: "packing", label: "Kemasan (Cardboard / Bubble / Mail Wrap)" },
+                    { id: "part", label: "Part Komponen (Magnet / Gantungan / Dll)" },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setAssetTypeFilter(f.id as "all" | "packing" | "part")}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all ${
+                        assetTypeFilter === f.id
+                          ? "bg-rose-600 text-white"
+                          : "bg-slate-950 text-slate-400 hover:text-white border border-slate-800"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                  <span className="text-xs text-slate-400 font-medium ml-2">
+                    {filteredAssets.length} Item
+                  </span>
+                </div>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-950 border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider font-mono">
                     <tr>
-                      <th className="py-3 px-4">Nama Aset Kemasan</th>
-                      <th className="py-3 px-4">Kategori</th>
-                      <th className="py-3 px-4">Ukuran / Dimensi</th>
+                      <th className="py-3 px-4">Nama Barang / Part</th>
+                      <th className="py-3 px-4">Kategori &amp; Jenis</th>
+                      <th className="py-3 px-4">Ukuran / Spesifikasi</th>
                       <th className="py-3 px-4">Stok Unit</th>
-                      <th className="py-3 px-4">Biaya Satuan</th>
+                      <th className="py-3 px-4">Harga Satuan</th>
+                      <th className="py-3 px-4 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800">
-                    {filteredAssets.map((asset) => (
-                      <tr key={asset.id} className="hover:bg-slate-800/40 transition-colors">
-                        <td className="py-3 px-4 font-bold text-white">{asset.name}</td>
-                        <td className="py-3 px-4">
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-300 capitalize">
-                            {asset.category}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-slate-400 font-mono">{asset.size || "-"}</td>
-                        <td className="py-3 px-4 font-mono font-bold text-emerald-400">
-                          {asset.quantity} unit
-                        </td>
-                        <td className="py-3 px-4 font-mono text-slate-300">
-                          Rp {Math.round(asset.price || 0).toLocaleString()}
+                    {filteredAssets.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-10 text-center text-slate-500">
+                          Belum ada stok kemasan / part komponen. Klik &quot;+ Kemasan / Part&quot; untuk menambahkan.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      filteredAssets.map((asset) => {
+                        const isPart = (asset.category || "").toLowerCase() === "part";
+                        const isOut = (asset.quantity || 0) <= 0;
+                        return (
+                          <tr key={asset.id} className="hover:bg-slate-800/40 transition-colors">
+                            <td className="py-3 px-4 font-bold text-white">{asset.name}</td>
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                    isPart
+                                      ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
+                                      : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                                  }`}
+                                >
+                                  {isPart ? "Part Komponen" : "Kemasan"}
+                                </span>
+                                {asset.partCategory && (
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-300 capitalize">
+                                    {asset.partCategory}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-slate-400 font-mono">{asset.size || "-"}</td>
+                            <td
+                              className={`py-3 px-4 font-mono font-bold ${
+                                isOut ? "text-rose-400" : "text-emerald-400"
+                              }`}
+                            >
+                              {asset.quantity} pcs
+                            </td>
+                            <td className="py-3 px-4 font-mono text-slate-300">
+                              Rp {Math.round(asset.price || 0).toLocaleString("id-ID")}
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (blockDemoAction("Update Stok Kemasan / Part")) return;
+                                    setEditingAsset(asset);
+                                    setEditAssetQty(String(asset.quantity ?? 0));
+                                    setEditAssetPrice(String(asset.price ?? 0));
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition-colors"
+                                >
+                                  Update Stok
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteAsset(asset)}
+                                  className="p-1.5 rounded-lg bg-slate-800/60 hover:bg-rose-500/15 text-slate-400 hover:text-rose-400 transition-colors"
+                                  title="Hapus aset stok"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -2439,9 +2570,9 @@ export default function InventoryPage() {
                   <Boxes className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-black text-base text-white">Tambah Aset Kemasan &amp; Packaging</h3>
+                  <h3 className="font-black text-base text-white">Tambah Stok Kemasan &amp; Part Komponen</h3>
                   <p className="text-[11px] text-slate-400">
-                    Pencatatan kardus, mail wrap, zip pouch &amp; otomatis masuk Buku Kas
+                    Pencatatan kardus, bubblewrap, mail wrap, magnet, gantungan kunci &amp; otomatis masuk Buku Kas
                   </p>
                 </div>
               </div>
@@ -2454,32 +2585,79 @@ export default function InventoryPage() {
             </div>
 
             <form onSubmit={handleSubmitPackaging} className="space-y-3.5">
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                  Kategori Aset <span className="text-rose-400">*</span>
-                </label>
-                <select
-                  value={packagingForm.category}
-                  onChange={(e) =>
-                    setPackagingForm((prev) => ({
-                      ...prev,
-                      category: e.target.value as "packing" | "production",
-                    }))
-                  }
-                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
-                >
-                  <option value="packing">Kemasan (Packaging / Kardus / Mailer / Pouch)</option>
-                  <option value="production">Perlengkapan Produksi (Production Supplies)</option>
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                    Kategori Aset <span className="text-rose-400">*</span>
+                  </label>
+                  <select
+                    value={packagingForm.category}
+                    onChange={(e) => {
+                      const cat = e.target.value as "packing" | "part" | "production";
+                      setPackagingForm((prev) => ({
+                        ...prev,
+                        category: cat,
+                        partCategory:
+                          cat === "packing"
+                            ? "cardboard"
+                            : cat === "part"
+                            ? "Magnet"
+                            : "production",
+                      }));
+                    }}
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    <option value="packing">Kemasan (Cardboard, Bubblewrap, Mail Wrap)</option>
+                    <option value="part">Part Komponen Produk (Magnet, Gantungan, Baut)</option>
+                    <option value="production">Perlengkapan Produksi Lain</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                    Jenis / Sub-Kategori
+                  </label>
+                  <select
+                    value={packagingForm.partCategory}
+                    onChange={(e) =>
+                      setPackagingForm((prev) => ({ ...prev, partCategory: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    {packagingForm.category === "part" ? (
+                      <>
+                        <option value="Magnet">Magnet</option>
+                        <option value="Gantungan Kunci">Gantungan Kunci</option>
+                        <option value="Baut & Mur">Baut &amp; Mur</option>
+                        <option value="Per / Pegas">Per / Pegas</option>
+                        <option value="Engsel / Pin">Engsel / Pin</option>
+                        <option value="Elektronik / LED">Elektronik / LED</option>
+                        <option value="Lem / Stiker">Lem / Stiker</option>
+                        <option value="Lainnya">Lainnya</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="cardboard">Cardboard / Kardus Box</option>
+                        <option value="bubblewrap">Bubblewrap</option>
+                        <option value="mailwrap">Mail Wrap / Polymailer</option>
+                        <option value="other">Kemasan / Perlengkapan Lainnya</option>
+                      </>
+                    )}
+                  </select>
+                </div>
               </div>
 
               <div>
                 <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                  Nama Barang <span className="text-rose-400">*</span>
+                  Nama Barang / Part <span className="text-rose-400">*</span>
                 </label>
                 <input
                   type="text"
-                  placeholder="Contoh: Cardboard 20X15X10, Mail Wrap 30X50 HD"
+                  placeholder={
+                    packagingForm.category === "part"
+                      ? "Contoh: Magnet Neodymium N52, Ring Gantungan Kunci"
+                      : "Contoh: Cardboard 20X15X10, Bubblewrap 30cm, Mail Wrap 30X50"
+                  }
                   value={packagingForm.name}
                   onChange={(e) =>
                     setPackagingForm((prev) => ({ ...prev, name: e.target.value }))
@@ -2595,6 +2773,71 @@ export default function InventoryPage() {
                   className="px-5 py-2 text-xs font-bold rounded-xl bg-amber-600 hover:bg-amber-500 text-white shadow-lg shadow-amber-600/30"
                 >
                   Simpan Aset
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════════ */}
+      {/* MODAL: UPDATE STOK KEMASAN & PART KOMPONEN                          */}
+      {/* ══════════════════════════════════════════════════════════════════ */}
+      {editingAsset && (
+        <div className="fixed inset-0 z-[220] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+          <div className="bg-slate-900 border border-slate-800 w-full max-w-md rounded-3xl p-6 shadow-2xl space-y-4 text-slate-100">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="font-black text-base text-white">Update Stok Item</h3>
+                <p className="text-xs text-slate-400">{editingAsset.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingAsset(null)}
+                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateAssetStock} className="space-y-3.5">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                  Jumlah Stok Tersedia (Pcs / Unit)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editAssetQty}
+                  onChange={(e) => setEditAssetQty(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white font-mono focus:outline-none focus:border-emerald-500"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                  Harga Satuan (Rp / pcs)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editAssetPrice}
+                  onChange={(e) => setEditAssetPrice(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white font-mono focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEditingAsset(null)}
+                  className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-800 text-slate-300 hover:text-white"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white"
+                >
+                  Simpan Stok
                 </button>
               </div>
             </form>

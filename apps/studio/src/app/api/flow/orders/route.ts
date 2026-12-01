@@ -5,6 +5,8 @@ import crypto from "crypto";
 import { blockIfDemo } from "@/lib/demo-guard";
 import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { DEMO_ORDERS } from "@/lib/demo-data";
+import { ensureFlowOrderExtraColumns } from "@/lib/flow/ensure-order-columns";
+import { normalizeOrderComponents, normalizeOrderPackaging } from "@/lib/flow/order-parts";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +47,8 @@ export async function GET(req: NextRequest) {
         total: 0,
       });
     }
+
+    await ensureFlowOrderExtraColumns();
 
     const orders = await (access.isOwner
       ? db
@@ -118,6 +122,8 @@ export async function POST(req: NextRequest) {
     let userId = access.userId!;
 
     // Auto-generate orderNumber if not provided
+    await ensureFlowOrderExtraColumns();
+
     let orderNumber = body.orderNumber ? String(body.orderNumber).trim() : "";
     if (!orderNumber) {
       const allOrders = await db
@@ -160,6 +166,8 @@ export async function POST(req: NextRequest) {
       dueDate: body.dueDate ? String(body.dueDate) : null,
       batchId: body.batchId || null,
       errorMessage: body.errorMessage || null,
+      components: normalizeOrderComponents(body.components),
+      packaging: normalizeOrderPackaging(body.packaging),
       createdAt: new Date(),
       updatedAt: new Date(),
     };

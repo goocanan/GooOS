@@ -60,6 +60,15 @@ import {
   generateNextProductOptionSku,
   isValidProductSkuFormat,
 } from "@/lib/product-sku";
+import {
+  FlowAssetItem,
+  OrderPackagingConfig,
+  OrderPackagingSlot,
+  PACKAGING_SLOTS,
+  isPartStockAsset,
+  splitPackagingAssetsBySlot,
+  normalizeOrderPackaging,
+} from "@/lib/flow/order-parts";
 
 // ============================================================================
 // TYPES
@@ -68,6 +77,7 @@ interface ComponentItem {
   id: string;
   name: string;
   partType?: "3d_print" | "non_3d";
+  selectedAssetId?: string | null;
   otherPartCategory?: string | null;
   unitPrice?: number | string | null;
   partNotes?: string | null;
@@ -104,6 +114,7 @@ interface ProductOption {
   retailPricePerGram?: number | string; // Rp / gr (default dari settings.retailPricePerGram || 400)
   retailPricePerHour?: number | string; // Rp / jam (default dari settings.retailPricePerHour || 3000)
   packagingCost?: number | string;
+  packagingConfig?: OrderPackagingConfig;
   hardwareCost?: number | string; // baut, magnet, mur, per, dll.
   
   // Commercial, Fees & Manual Override
@@ -194,6 +205,7 @@ export default function ProductCatalogPage() {
 
   const [products, setProducts] = useState<Product[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
+  const [assets, setAssets] = useState<FlowAssetItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
@@ -431,16 +443,21 @@ export default function ProductCatalogPage() {
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  // Fetch all products & materials
+  // Fetch all products, materials & component/packaging assets
   async function loadData() {
     try {
       setLoading(true);
-      const [prodRes, invRes] = await Promise.all([
+      const [prodRes, invRes, astRes] = await Promise.all([
         fetch("/api/flow/products"),
         fetch("/api/flow/inventory"),
+        fetch("/api/flow/assets"),
       ]);
 
-      const [prodJson, invJson] = await Promise.all([prodRes.json(), invRes.json()]);
+      const [prodJson, invJson, astJson] = await Promise.all([
+        prodRes.json(),
+        invRes.json(),
+        astRes.json(),
+      ]);
 
       if (prodJson.success) setProducts(prodJson.data);
       if (invJson.success && Array.isArray(invJson.data)) {
@@ -458,12 +475,17 @@ export default function ProductCatalogPage() {
         }));
         setMaterials(mapped);
       }
+      if (astJson.success && Array.isArray(astJson.data)) {
+        setAssets(astJson.data);
+      }
     } catch (err: any) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
   }
+
+  const partStockAssets = useMemo(() => assets.filter(isPartStockAsset), [assets]);
 
   useEffect(() => {
     loadData();
@@ -546,6 +568,7 @@ export default function ProductCatalogPage() {
         id,
         name: name || "Magnet Neodymium",
         partType: "non_3d",
+        selectedAssetId: null,
         otherPartCategory: "Magnet",
         unitPrice: 1000,
         partNotes: "",
@@ -565,6 +588,7 @@ export default function ProductCatalogPage() {
       id,
       name,
       partType: "3d_print",
+      selectedAssetId: null,
       otherPartCategory: null,
       unitPrice: null,
       partNotes: null,
@@ -594,6 +618,11 @@ export default function ProductCatalogPage() {
     retailPricePerGram: settings.retailPricePerGram || 400,
     retailPricePerHour: settings.retailPricePerHour || 3000,
     packagingCost: 2000,
+    packagingConfig: {
+      cardboard: { enabled: true, assetId: null, name: "Cardboard / Kardus", qty: 1, unitCost: 2000 },
+      bubblewrap: { enabled: false, assetId: null, name: "Bubblewrap", qty: 1, unitCost: 0 },
+      mailwrap: { enabled: false, assetId: null, name: "Mail Wrap", qty: 1, unitCost: 0 },
+    },
     hardwareCost: 0,
     taxRate: settings.defaultMarketplaceFeePercent ?? 7,
     manualPrice: null,
@@ -945,6 +974,7 @@ export default function ProductCatalogPage() {
         id: it.id || `item-${Date.now()}-${itIdx + 1}`,
         name: it.name || `Item ${itIdx + 1}`,
         partType: (it.partType === "non_3d" ? "non_3d" : "3d_print") as "3d_print" | "non_3d",
+        selectedAssetId: it.selectedAssetId || null,
         otherPartCategory: it.otherPartCategory || null,
         unitPrice:
           it.unitPrice !== undefined && it.unitPrice !== null ? Number(it.unitPrice) : null,
@@ -975,6 +1005,7 @@ export default function ProductCatalogPage() {
                   id: `item-${Date.now()}-1`,
                   name: opt.name || "Item 1",
                   partType: "3d_print",
+                  selectedAssetId: null,
                   otherPartCategory: null,
                   unitPrice: null,
                   partNotes: null,
@@ -995,6 +1026,19 @@ export default function ProductCatalogPage() {
         operatorMinutes: opt.operatorMinutes ?? settings.operatorMinutesPerJob ?? 10,
         failureRatePercent: opt.failureRatePercent ?? 5,
         packagingCost: opt.packagingCost ?? product.packagingCost ?? 2000,
+        packagingConfig: opt.packagingConfig
+          ? normalizeOrderPackaging(opt.packagingConfig)
+          : {
+              cardboard: {
+                enabled: Number(opt.packagingCost ?? product.packagingCost ?? 0) > 0,
+                assetId: null,
+                name: "Cardboard / Kardus",
+                qty: 1,
+                unitCost: opt.packagingCost ?? product.packagingCost ?? 2000,
+              },
+              bubblewrap: { enabled: false, assetId: null, name: "Bubblewrap", qty: 1, unitCost: 0 },
+              mailwrap: { enabled: false, assetId: null, name: "Mail Wrap", qty: 1, unitCost: 0 },
+            },
         hardwareCost: opt.hardwareCost ?? 0,
         marginMode: opt.marginMode || "margin",
         taxRate: opt.taxRate || product.taxRate || 0,
@@ -1010,6 +1054,7 @@ export default function ProductCatalogPage() {
                 id: "item-1",
                 name: product.name || "Item 1",
                 partType: "3d_print",
+                selectedAssetId: null,
                 otherPartCategory: null,
                 unitPrice: null,
                 partNotes: null,
@@ -1037,6 +1082,17 @@ export default function ProductCatalogPage() {
           operatorMinutes: settings.operatorMinutesPerJob ?? 10,
           failureRatePercent: 5,
           packagingCost: product.packagingCost || 2000,
+          packagingConfig: {
+            cardboard: {
+              enabled: (product.packagingCost || 0) > 0,
+              assetId: null,
+              name: "Cardboard / Kardus",
+              qty: 1,
+              unitCost: product.packagingCost || 2000,
+            },
+            bubblewrap: { enabled: false, assetId: null, name: "Bubblewrap", qty: 1, unitCost: 0 },
+            mailwrap: { enabled: false, assetId: null, name: "Mail Wrap", qty: 1, unitCost: 0 },
+          },
           hardwareCost: 0,
           marginMode: "margin",
           taxRate: product.taxRate || 0,
@@ -1101,6 +1157,13 @@ export default function ProductCatalogPage() {
       operatorMinutes: currentOpt?.operatorMinutes ?? settings.operatorMinutesPerJob ?? 10,
       failureRatePercent: currentOpt?.failureRatePercent ?? 5,
       packagingCost: currentOpt?.packagingCost ?? 2000,
+      packagingConfig: currentOpt?.packagingConfig
+        ? JSON.parse(JSON.stringify(currentOpt.packagingConfig))
+        : {
+            cardboard: { enabled: true, assetId: null, name: "Cardboard / Kardus", qty: 1, unitCost: 2000 },
+            bubblewrap: { enabled: false, assetId: null, name: "Bubblewrap", qty: 1, unitCost: 0 },
+            mailwrap: { enabled: false, assetId: null, name: "Mail Wrap", qty: 1, unitCost: 0 },
+          },
       hardwareCost: currentOpt?.hardwareCost ?? 0,
       marginMode: currentOpt?.marginMode ?? "margin",
       taxRate: currentOpt?.taxRate ?? settings.defaultMarketplaceFeePercent ?? 7,
@@ -1144,6 +1207,46 @@ export default function ProductCatalogPage() {
       nextOptions[activeOptionIndex] = {
         ...opt,
         items: nextItems,
+      };
+
+      return { ...prev, options: nextOptions };
+    });
+  };
+
+  // Update Packaging Slot (cardboard / bubblewrap / mailwrap) and auto-sync packagingCost
+  const handleUpdatePackagingSlot = (
+    slotKey: keyof OrderPackagingConfig,
+    patch: Partial<OrderPackagingSlot>
+  ) => {
+    setFormData((prev) => {
+      const nextOptions = [...prev.options];
+      const opt = nextOptions[activeOptionIndex];
+      if (!opt) return prev;
+
+      const currentPkg: OrderPackagingConfig = normalizeOrderPackaging(opt.packagingConfig || {});
+      const prevSlot = currentPkg[slotKey] || {
+        enabled: false,
+        assetId: null,
+        name: PACKAGING_SLOTS.find((s) => s.key === slotKey)?.shortLabel || slotKey,
+        qty: 1,
+        unitCost: 0,
+      };
+
+      const updatedSlot: OrderPackagingSlot = { ...prevSlot, ...patch };
+      const nextPkg: OrderPackagingConfig = { ...currentPkg, [slotKey]: updatedSlot };
+
+      const syncedPackagingCost = PACKAGING_SLOTS.reduce((sum, sDef) => {
+        const s = nextPkg[sDef.key];
+        if (s?.enabled) {
+          return sum + Math.max(0, Number(s.unitCost || 0)) * Math.max(1, Number(s.qty) || 1);
+        }
+        return sum;
+      }, 0);
+
+      nextOptions[activeOptionIndex] = {
+        ...opt,
+        packagingConfig: nextPkg,
+        packagingCost: syncedPackagingCost,
       };
 
       return { ...prev, options: nextOptions };
@@ -1255,6 +1358,7 @@ export default function ProductCatalogPage() {
             id: it.id || `item-${Date.now()}-${itemIdx}`,
             name: it.name || (isNon3D ? `Part Tambahan ${itemIdx + 1}` : `Part ${itemIdx + 1}`),
             partType: isNon3D ? "non_3d" : "3d_print",
+            selectedAssetId: isNon3D ? it.selectedAssetId || null : null,
             otherPartCategory: isNon3D ? it.otherPartCategory || "Lainnya" : null,
             unitPrice: isNon3D
               ? it.unitPrice !== "" && it.unitPrice !== null && it.unitPrice !== undefined
@@ -1291,6 +1395,7 @@ export default function ProductCatalogPage() {
           operatorMinutes: costs?.operatorMinutes,
           failureRatePercent: costs?.failureRatePct,
           packagingCost: Number(opt.packagingCost) || 0,
+          packagingConfig: normalizeOrderPackaging(opt.packagingConfig || {}),
           hardwareCost: Number(opt.hardwareCost) || 0,
           otherPartsCost: Number(costs?.otherPartsCost) || 0,
           totalHardwareCost: Number(costs?.totalHardwareCost) || 0,
@@ -1439,7 +1544,9 @@ export default function ProductCatalogPage() {
         ? `${product.name} (${opt.name || `Opsi ${optIdx + 1}`})`
         : product.name;
 
-    return `/orders?openNew=true&modelName=${encodeURIComponent(
+    return `/orders?openNew=true&productId=${encodeURIComponent(
+      product.id
+    )}&optionId=${encodeURIComponent(opt?.id || "")}&modelName=${encodeURIComponent(
       optName
     )}&sku=${encodeURIComponent(
       sku !== "-" ? sku : ""
@@ -3271,6 +3378,82 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                             {isNon3D ? (
                               /* NON-3D PRINTING PART (Magnet, Gantungan Kunci, Baut, Ring, dll) */
                               <div className="space-y-2.5">
+                                {/* Pilihan dari Stok Part Komponen atau Input Manual */}
+                                <div className="p-2.5 rounded-xl bg-slate-950/80 border border-cyan-500/25 space-y-1.5">
+                                  <div className="flex items-center justify-between flex-wrap gap-1.5">
+                                    <label className="text-[9px] font-bold text-cyan-300 uppercase tracking-wider">
+                                      Sumber Stok Part Komponen
+                                    </label>
+                                    {(() => {
+                                      const linkedAsset = item.selectedAssetId
+                                        ? assets.find((a) => a.id === item.selectedAssetId)
+                                        : null;
+                                      if (!item.selectedAssetId) {
+                                        return (
+                                          <span className="text-[9px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 rounded">
+                                            Input Manual (Belum pilih stok)
+                                          </span>
+                                        );
+                                      }
+                                      if (!linkedAsset) {
+                                        return (
+                                          <span className="text-[9px] font-semibold text-rose-400 bg-rose-500/10 border border-rose-500/25 px-1.5 py-0.5 rounded">
+                                            Item stok tidak ditemukan
+                                          </span>
+                                        );
+                                      }
+                                      const reqQty = Math.max(1, Number(item.qtyPart) || 1);
+                                      const stockQty = Number(linkedAsset.quantity || 0);
+                                      const enough = stockQty >= reqQty;
+                                      return (
+                                        <span
+                                          className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                                            enough
+                                              ? "text-emerald-300 bg-emerald-500/10 border-emerald-500/25"
+                                              : "text-rose-300 bg-rose-500/15 border-rose-500/30"
+                                          }`}
+                                        >
+                                          {enough ? `Stok Ready: ${stockQty} pcs` : `Stok Kurang/Habis: ${stockQty} pcs`}
+                                        </span>
+                                      );
+                                    })()}
+                                  </div>
+                                  <select
+                                    value={item.selectedAssetId || ""}
+                                    onChange={(e) => {
+                                      const assetId = e.target.value || null;
+                                      handleItemChange(itIdx, "selectedAssetId", assetId);
+                                      if (assetId) {
+                                        const found = partStockAssets.find((a) => a.id === assetId);
+                                        if (found) {
+                                          handleItemChange(itIdx, "name", found.name);
+                                          if (found.partCategory) {
+                                            handleItemChange(itIdx, "otherPartCategory", found.partCategory);
+                                          }
+                                          if (found.size) {
+                                            handleItemChange(itIdx, "partNotes", found.size);
+                                          }
+                                          if (Number(found.price) > 0) {
+                                            handleItemChange(itIdx, "unitPrice", Number(found.price));
+                                          }
+                                        }
+                                      }
+                                    }}
+                                    className="w-full px-2.5 py-1.5 text-xs rounded-xl bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-cyan-500"
+                                  >
+                                    <option value="">
+                                      ✏️ Input Manual (Belum ada di stok / Pilih nanti saat order)
+                                    </option>
+                                    {partStockAssets.map((a) => (
+                                      <option key={a.id} value={a.id}>
+                                        {a.name}
+                                        {a.size ? ` (${a.size})` : ""} — Stok: {a.quantity ?? 0} pcs (@ Rp{" "}
+                                        {Math.round(a.price || 0).toLocaleString("id-ID")})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
                                 {/* Quick Category Presets */}
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="text-[9px] font-bold text-cyan-400 uppercase tracking-wider mr-0.5">
@@ -3615,6 +3798,167 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                   </div>
                                 </div>
                               </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Konfigurasi Packaging Produk (Cardboard, Bubblewrap, Mail Wrap) */}
+                  <div className="bg-slate-900/90 p-4 rounded-2xl border border-amber-500/30 space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div>
+                        <span className="text-xs font-bold text-amber-300 uppercase tracking-wider block">
+                          Konfigurasi Kemasan / Packaging Produk
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          Pilih Cardboard, centang Bubblewrap &amp; Mail Wrap dari stok kemasan atau input manual
+                        </span>
+                      </div>
+                      <Link
+                        href="/inventory"
+                        target="_blank"
+                        className="text-[10px] font-bold text-amber-400 hover:text-amber-300 flex items-center gap-1"
+                      >
+                        <span>Kelola Stok Kemasan</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </Link>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {PACKAGING_SLOTS.map((slotDef) => {
+                        const pkg = normalizeOrderPackaging(currentOption.packagingConfig || {});
+                        const slot = pkg[slotDef.key] || {
+                          enabled: false,
+                          assetId: null,
+                          name: slotDef.shortLabel,
+                          qty: 1,
+                          unitCost: 0,
+                        };
+                        const { matched, others } = splitPackagingAssetsBySlot(assets, slotDef.key);
+                        const linkedAsset = slot.assetId
+                          ? assets.find((a) => a.id === slot.assetId)
+                          : null;
+
+                        return (
+                          <div
+                            key={slotDef.key}
+                            className={`p-3 rounded-xl border transition-all space-y-2 ${
+                              slot.enabled
+                                ? "bg-slate-950/90 border-amber-500/35"
+                                : "bg-slate-950/40 border-slate-800/80"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between flex-wrap gap-2">
+                              <label className="flex items-center gap-2 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={slot.enabled}
+                                  onChange={(e) =>
+                                    handleUpdatePackagingSlot(slotDef.key, { enabled: e.target.checked })
+                                  }
+                                  className="w-4 h-4 rounded text-amber-500 bg-slate-900 border-slate-700 cursor-pointer"
+                                />
+                                <span className="text-xs font-bold text-white">{slotDef.label}</span>
+                              </label>
+
+                              {slot.enabled && (
+                                <span
+                                  className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded border ${
+                                    !slot.assetId
+                                      ? "text-amber-300 bg-amber-500/10 border-amber-500/30"
+                                      : linkedAsset && (linkedAsset.quantity || 0) >= (slot.qty || 1)
+                                      ? "text-emerald-300 bg-emerald-500/10 border-emerald-500/30"
+                                      : "text-rose-300 bg-rose-500/15 border-rose-500/30"
+                                  }`}
+                                >
+                                  {!slot.assetId
+                                    ? "Belum pilih stok (Manual)"
+                                    : linkedAsset
+                                    ? `Stok: ${linkedAsset.quantity ?? 0} pcs`
+                                    : "Stok tidak ditemukan"}
+                                </span>
+                              )}
+                            </div>
+
+                            {slot.enabled && (
+                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-1">
+                                <div className="sm:col-span-7">
+                                  <span className="text-[9px] text-slate-400 font-bold uppercase block mb-0.5">
+                                    Pilih dari Stok {slotDef.shortLabel}
+                                  </span>
+                                  <select
+                                    value={slot.assetId || ""}
+                                    onChange={(e) => {
+                                      const aid = e.target.value || null;
+                                      const found = aid ? assets.find((a) => a.id === aid) : null;
+                                      handleUpdatePackagingSlot(slotDef.key, {
+                                        assetId: aid,
+                                        name: found ? found.name : slotDef.shortLabel,
+                                        unitCost: found && Number(found.price) > 0 ? Number(found.price) : slot.unitCost,
+                                      });
+                                    }}
+                                    className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-slate-800 text-white focus:outline-none focus:border-amber-500"
+                                  >
+                                    <option value="">✏️ Input Manual (Belum ada di stok)</option>
+                                    {matched.length > 0 && (
+                                      <optgroup label={`Stok ${slotDef.shortLabel}`}>
+                                        {matched.map((a) => (
+                                          <option key={a.id} value={a.id}>
+                                            {a.name} {a.size ? `(${a.size})` : ""} — Stok: {a.quantity ?? 0} pcs (@ Rp{" "}
+                                            {Math.round(a.price || 0).toLocaleString("id-ID")})
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
+                                    {others.length > 0 && (
+                                      <optgroup label="Stok Kemasan Lainnya">
+                                        {others.map((a) => (
+                                          <option key={a.id} value={a.id}>
+                                            {a.name} {a.size ? `(${a.size})` : ""} — Stok: {a.quantity ?? 0} pcs (@ Rp{" "}
+                                            {Math.round(a.price || 0).toLocaleString("id-ID")})
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
+                                  </select>
+                                </div>
+
+                                <div className="sm:col-span-2">
+                                  <span className="text-[9px] text-slate-400 font-bold uppercase block mb-0.5">
+                                    Qty Pakai
+                                  </span>
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    value={slot.qty ?? ""}
+                                    onChange={(e) =>
+                                      handleUpdatePackagingSlot(slotDef.key, {
+                                        qty: Math.max(1, Number(parseNumInput(e.target.value)) || 1),
+                                      })
+                                    }
+                                    className="w-full px-2 py-1.5 text-xs font-mono rounded-lg bg-slate-900 border border-slate-800 text-white"
+                                  />
+                                </div>
+
+                                <div className="sm:col-span-3">
+                                  <span className="text-[9px] text-slate-400 font-bold uppercase block mb-0.5">
+                                    Biaya / Unit (Rp)
+                                  </span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    value={slot.unitCost ?? ""}
+                                    onChange={(e) =>
+                                      handleUpdatePackagingSlot(slotDef.key, {
+                                        unitCost: parseNumInput(e.target.value),
+                                      })
+                                    }
+                                    className="w-full px-2 py-1.5 text-xs font-mono rounded-lg bg-slate-900 border border-slate-800 text-amber-300"
+                                  />
+                                </div>
+                              </div>
                             )}
                           </div>
                         );

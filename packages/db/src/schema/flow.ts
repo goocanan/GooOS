@@ -215,6 +215,8 @@ export const flowOrders = pgTable(
     timeRemaining: integer("time_remaining"),
     batchId: varchar("batch_id", { length: 50 }),
     errorMessage: text("error_message"),
+    components: jsonb("components").default([]),
+    packaging: jsonb("packaging").default({}),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },

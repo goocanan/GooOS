@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db, schema } from "@gooos/db";
-import { eq } from "drizzle-orm";
+import { eq, or } from "drizzle-orm";
 import crypto from "crypto";
 import { blockIfDemo } from "@/lib/demo-guard";
 import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { DEMO_ORDERS } from "@/lib/demo-data";
+import { ensureFlowOrderExtraColumns } from "@/lib/flow/ensure-order-columns";
+import {
+  evaluateOrderStockReadiness,
+  normalizeOrderComponents,
+  normalizeOrderPackaging,
+} from "@/lib/flow/order-parts";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +42,8 @@ export async function GET(
         { status: 401 }
       );
     }
+
+    await ensureFlowOrderExtraColumns();
 
     const orders = await db
       .select()
@@ -76,6 +84,7 @@ export async function PATCH(
 ) {
   try {
     const { id } = await params;
+    await ensureFlowOrderExtraColumns();
 
     const existingOrders = await db
       .select()
@@ -117,32 +126,115 @@ export async function PATCH(
     if (body.time !== undefined) updateData.time = Number(body.time);
     if (body.dueDate !== undefined) updateData.dueDate = body.dueDate ? String(body.dueDate) : null;
     if (body.modelImageUrl !== undefined) updateData.modelImageUrl = body.modelImageUrl;
+    if (body.components !== undefined) updateData.components = normalizeOrderComponents(body.components);
+    if (body.packaging !== undefined) updateData.packaging = normalizeOrderPackaging(body.packaging);
 
-    await db
-      .update(schema.flowOrders)
-      .set(updateData)
-      .where(eq(schema.flowOrders.id, id));
+    const nextStatus = body.status !== undefined ? body.status : existing.status;
+    const isCompletingNow = nextStatus === "completed" && existing.status !== "completed";
+    const needsReadinessGate = nextStatus === "shipped" || isCompletingNow;
 
-    // Otomatis catat transaksi income ke Buku Kas jika status selesai (completed)
-    if (body.status === "completed" && existing.status !== "completed") {
-      const incomeAmount =
-        body.income !== undefined ? Number(body.income) : existing.price;
+    let readinessResult: ReturnType<typeof evaluateOrderStockReadiness> | null = null;
+    if (needsReadinessGate) {
+      const nextQuantity =
+        updateData.quantity !== undefined ? Number(updateData.quantity) : existing.quantity;
+      const nextComponents =
+        updateData.components !== undefined
+          ? updateData.components
+          : (existing as any).components;
+      const nextPackaging =
+        updateData.packaging !== undefined
+          ? updateData.packaging
+          : (existing as any).packaging;
 
-      await db.insert(schema.flowTransactions).values({
-        id: crypto.randomUUID(),
-        workspaceId: existing.workspaceId,
-        userId: existing.userId,
-        type: "income",
-        category: existing.source || "direct",
-        description: `Income from Order #${existing.orderNumber} (${existing.modelName})`,
-        amount: Math.ceil(incomeAmount),
-        date: new Date(),
-        orderId: existing.id,
-        batchId: existing.batchId,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+      const assets = await db
+        .select()
+        .from(schema.flowAssets)
+        .where(
+          or(
+            eq(schema.flowAssets.workspaceId, existing.workspaceId),
+            eq(schema.flowAssets.userId, existing.userId)
+          )
+        );
+
+      readinessResult = evaluateOrderStockReadiness(
+        {
+          quantity: nextQuantity,
+          components: nextComponents,
+          packaging: nextPackaging,
+        },
+        assets as any
+      );
+
+      if (!readinessResult.isReadyToShipOrComplete) {
+        const firstIssue = readinessResult.issues[0];
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Stok part komponen / packaging belum ready (${readinessResult.unreadyCount} item: ${firstIssue?.name || "-"} — ${firstIssue?.reason || "Belum dipilih dari stok"}). Silakan pilih semua dari stok terlebih dahulu di detail pesanan.`,
+            readiness: readinessResult,
+          },
+          { status: 400 }
+        );
+      }
     }
+
+    await db.transaction(async (tx) => {
+      await tx
+        .update(schema.flowOrders)
+        .set(updateData)
+        .where(eq(schema.flowOrders.id, id));
+
+      // Otomatis potong stok part & packaging + catat transaksi income jika selesai (completed)
+      if (isCompletingNow) {
+        if (readinessResult) {
+          for (const ded of readinessResult.assetDeductions) {
+            const [freshAsset] = await tx
+              .select()
+              .from(schema.flowAssets)
+              .where(eq(schema.flowAssets.id, ded.assetId))
+              .limit(1);
+
+            const currentQty = Math.max(0, Number(freshAsset?.quantity ?? ded.currentQty ?? 0));
+            const nextQty = Math.max(0, currentQty - ded.deductQty);
+
+            await tx
+              .update(schema.flowAssets)
+              .set({ quantity: nextQty, updatedAt: new Date() })
+              .where(eq(schema.flowAssets.id, ded.assetId));
+
+            await tx.insert(schema.flowInventoryTransactions).values({
+              id: crypto.randomUUID(),
+              workspaceId: existing.workspaceId,
+              inventoryId: ded.assetId,
+              orderId: existing.id,
+              transactionType: ded.kind === "packaging" ? "packaging_usage" : "part_usage",
+              weightChange: -ded.deductQty,
+              notes: `Pemakaian ${ded.kind === "packaging" ? "Packaging" : "Part"} ${ded.assetName} (-${ded.deductQty}) untuk Order #${existing.orderNumber}`,
+              referenceId: ded.assetId,
+              createdAt: new Date(),
+            });
+          }
+        }
+
+        const incomeAmount =
+          body.income !== undefined ? Number(body.income) : existing.price;
+
+        await tx.insert(schema.flowTransactions).values({
+          id: crypto.randomUUID(),
+          workspaceId: existing.workspaceId,
+          userId: existing.userId,
+          type: "income",
+          category: existing.source || "direct",
+          description: `Income from Order #${existing.orderNumber} (${existing.modelName})`,
+          amount: Math.ceil(incomeAmount),
+          date: new Date(),
+          orderId: existing.id,
+          batchId: existing.batchId,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+      }
+    });
 
     const updated = await db
       .select()
@@ -170,6 +262,7 @@ export async function DELETE(
 ) {
   try {
     const { id } = await params;
+    await ensureFlowOrderExtraColumns();
 
     const existingOrders = await db
       .select()

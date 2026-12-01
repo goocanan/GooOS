@@ -61,6 +61,18 @@ import {
   getLayerAdjustedPrice,
   formatIDR,
 } from "@/lib/flow/pricing";
+import {
+  type OrderComponentPart,
+  type OrderPackagingConfig,
+  type FlowAssetItem,
+  type OrderStockReadinessResult,
+  PACKAGING_SLOTS,
+  isPartStockAsset,
+  splitPackagingAssetsBySlot,
+  normalizeOrderComponents,
+  normalizeOrderPackaging,
+  evaluateOrderStockReadiness,
+} from "@/lib/flow/order-parts";
 
 // ============================================================================
 // TYPES
@@ -99,6 +111,8 @@ interface Order {
   errorMessage?: string | null;
   createdAt: string;
   items?: OrderItem[];
+  components?: OrderComponentPart[];
+  packaging?: OrderPackagingConfig;
 }
 
 interface SpoolItem {
@@ -127,6 +141,7 @@ interface ProductItem {
   description: string | null;
   packagingCost?: number | null;
   hardwareCost?: number | null;
+  items?: any[];
   options?: any[];
 }
 
@@ -150,6 +165,8 @@ interface BasketItem {
   modelImageUrl: string | null;
   packagingCost?: number;
   hardwareCost?: number;
+  components?: OrderComponentPart[];
+  packaging?: OrderPackagingConfig;
 }
 
 // Source Configuration
@@ -443,6 +460,22 @@ export default function OrdersPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [expandedCatalogProductId, setExpandedCatalogProductId] = useState<string | null>(null);
 
+  // Stock Assets, Non-3D Component Parts & Packaging state
+  const [assets, setAssets] = useState<FlowAssetItem[]>([]);
+  const [onlyUnreadyFilter, setOnlyUnreadyFilter] = useState(false);
+  const [orderComponents, setOrderComponents] = useState<OrderComponentPart[]>([]);
+  const [orderPackaging, setOrderPackaging] = useState<OrderPackagingConfig>({});
+  const [detailOrder, setDetailOrder] = useState<Order | null>(null);
+  const [detailComponents, setDetailComponents] = useState<OrderComponentPart[]>([]);
+  const [detailPackaging, setDetailPackaging] = useState<OrderPackagingConfig>({});
+  const [isSavingDetail, setIsSavingDetail] = useState(false);
+  const [pendingProductSelection, setPendingProductSelection] = useState<{
+    productId: string;
+    optionId?: string | null;
+  } | null>(null);
+
+  const partStockAssets = useMemo(() => assets.filter(isPartStockAsset), [assets]);
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
@@ -452,16 +485,18 @@ export default function OrdersPage() {
   async function loadData() {
     try {
       setLoading(true);
-      const [ordersRes, inventoryRes, productsRes] = await Promise.all([
+      const [ordersRes, inventoryRes, productsRes, assetsRes] = await Promise.all([
         fetch("/api/flow/orders"),
         fetch("/api/flow/inventory"),
         fetch("/api/flow/products"),
+        fetch("/api/flow/assets"),
       ]);
 
-      const [ordersJson, inventoryJson, productsJson] = await Promise.all([
+      const [ordersJson, inventoryJson, productsJson, assetsJson] = await Promise.all([
         ordersRes.json(),
         inventoryRes.json(),
         productsRes.json(),
+        assetsRes.json(),
       ]);
 
       if (ordersJson.success) {
@@ -479,6 +514,7 @@ export default function OrdersPage() {
       }
       if (inventoryJson.success) setSpools(inventoryJson.data);
       if (productsJson.success) setProducts(productsJson.data);
+      if (assetsJson.success) setAssets(assetsJson.data || []);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -508,6 +544,8 @@ export default function OrdersPage() {
       const urlLayerHeight = params.get("layerHeight");
       const urlPackagingCost = params.get("packagingCost");
       const urlHardwareCost = params.get("hardwareCost");
+      const urlProductId = params.get("productId");
+      const urlOptionId = params.get("optionId");
 
       setEditingOrder(null);
       if (urlModelName) setModelName(decodeURIComponent(urlModelName));
@@ -524,6 +562,13 @@ export default function OrdersPage() {
       if (urlLayerHeight) setLayerHeight(decodeURIComponent(urlLayerHeight));
       if (urlPackagingCost !== null) setPackagingCost(Math.max(0, Number(urlPackagingCost) || 0));
       if (urlHardwareCost !== null) setHardwareCost(Math.max(0, Number(urlHardwareCost) || 0));
+
+      if (urlProductId) {
+        setPendingProductSelection({ productId: urlProductId, optionId: urlOptionId });
+      } else {
+        setOrderComponents([]);
+        setOrderPackaging({});
+      }
 
       setClientName("");
       setSource("direct");
@@ -546,6 +591,53 @@ export default function OrdersPage() {
     }
   }, []);
 
+  // Hydrate components & packaging when launched from Catalog via productId/optionId URL params
+  useEffect(() => {
+    if (!pendingProductSelection || products.length === 0) return;
+    const prod = products.find((p) => p.id === pendingProductSelection.productId);
+    if (prod) {
+      const opt = pendingProductSelection.optionId
+        ? prod.options?.find((o: any) => o.id === pendingProductSelection.optionId) || prod.options?.[0]
+        : prod.options?.[0];
+      setOrderComponents(normalizeOrderComponents(opt?.items || prod.items));
+      setOrderPackaging(normalizeOrderPackaging(opt?.packagingConfig));
+    }
+    setPendingProductSelection(null);
+  }, [pendingProductSelection, products]);
+
+  // Evaluasi kesiapan stok part komponen & packaging per pesanan
+  const orderReadinessMap = useMemo(() => {
+    const map = new Map<string, OrderStockReadinessResult>();
+    for (const o of orders) {
+      map.set(o.id, evaluateOrderStockReadiness(o, assets));
+    }
+    return map;
+  }, [orders, assets]);
+
+  // Hitung alert global berapa part komponen & item packaging yang belum ready di pesanan aktif
+  const globalUnreadyStats = useMemo(() => {
+    let ordersWithIssues = 0;
+    let unreadyComponentsCount = 0;
+    let unreadyPackagingCount = 0;
+    for (const o of orders) {
+      if (o.status === "completed" || o.status === "cancelled") continue;
+      const res = orderReadinessMap.get(o.id);
+      if (res && res.unreadyCount > 0) {
+        ordersWithIssues += 1;
+        for (const issue of res.issues) {
+          if (issue.kind === "component") unreadyComponentsCount += 1;
+          else unreadyPackagingCount += 1;
+        }
+      }
+    }
+    return {
+      ordersWithIssues,
+      unreadyComponentsCount,
+      unreadyPackagingCount,
+      totalUnreadyItems: unreadyComponentsCount + unreadyPackagingCount,
+    };
+  }, [orders, orderReadinessMap]);
+
   // Filter Orders
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -559,9 +651,15 @@ export default function OrdersPage() {
         (o.materialType && o.materialType.toLowerCase().includes(s));
 
       const matchStatus = statusFilter === "all" || o.status === statusFilter;
-      return matchSearch && matchStatus;
+      if (!matchSearch || !matchStatus) return false;
+      if (onlyUnreadyFilter) {
+        if (o.status === "completed" || o.status === "cancelled") return false;
+        const r = orderReadinessMap.get(o.id);
+        return !!r && r.unreadyCount > 0;
+      }
+      return true;
     });
-  }, [orders, search, statusFilter]);
+  }, [orders, search, statusFilter, onlyUnreadyFilter, orderReadinessMap]);
 
   // Group by Batch / Single Order (Identik dengan GooFlow)
   const groups = useMemo(() => {
@@ -611,13 +709,84 @@ export default function OrdersPage() {
   ).length;
   const newOrdersCount = orders.filter((o) => o.status === "pending").length;
 
-  // Handle Order Status Change (with Income modal when completed)
+  const openDetailOrderModal = (order: Order) => {
+    setDetailOrder(order);
+    setDetailComponents(normalizeOrderComponents(order.components));
+    setDetailPackaging(normalizeOrderPackaging(order.packaging));
+  };
+
+  const handleSaveDetailOrder = async (nextStatus?: string): Promise<boolean> => {
+    if (!detailOrder) return false;
+    if (blockDemoAction("Simpan Stok Part & Packaging Pesanan")) return false;
+    try {
+      setIsSavingDetail(true);
+      const payload: Record<string, any> = {
+        components: detailComponents,
+        packaging: detailPackaging,
+      };
+      if (nextStatus) {
+        payload.status = nextStatus;
+      }
+
+      const res = await fetch(`/api/flow/orders/${detailOrder.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || "Gagal menyimpan perubahan");
+
+      if (json.data) {
+        setDetailOrder(json.data);
+      }
+      showToast(
+        nextStatus
+          ? `Stok tersimpan & status diubah ke "${ORDER_STATUS[nextStatus]?.label || nextStatus}"!`
+          : `Komponen part & packaging untuk #${detailOrder.orderNumber} tersimpan!`
+      );
+      await loadData();
+      if (nextStatus) {
+        setDetailOrder(null);
+      }
+      return true;
+    } catch (err: any) {
+      alert("Gagal menyimpan: " + err.message);
+      return false;
+    } finally {
+      setIsSavingDetail(false);
+    }
+  };
+
+  // Handle Order Status Change (with Stock Readiness Gate & Income modal when completed)
   const handleStatusChange = async (
     id: string,
     status: string,
     isBatch = false,
     ordersInBatch: Order[] = []
   ) => {
+    if (status === "shipped" || status === "completed") {
+      const targetOrders =
+        ordersInBatch.length > 0
+          ? ordersInBatch
+          : orders.filter((o) => (isBatch ? o.batchId === id : o.id === id));
+
+      for (const ord of targetOrders) {
+        if (ord.status === "completed") continue;
+        const readiness = evaluateOrderStockReadiness(ord, assets);
+        if (!readiness.isReadyToShipOrComplete) {
+          const summaryList = readiness.issues
+            .slice(0, 4)
+            .map((iss) => `• ${iss.name} (${iss.reason})`)
+            .join("\n");
+          alert(
+            `Pesanan #${ord.orderNumber} (${ord.modelName}) belum dapat diubah ke "${ORDER_STATUS[status]?.label || status}"!\n\nMasih ada ${readiness.unreadyCount} item part/packaging yang belum ready di stok:\n${summaryList}\n\nSilakan pilih part komponen & packaging dari stok di Detail Pesanan.`
+          );
+          openDetailOrderModal(ord);
+          return;
+        }
+      }
+    }
+
     if (status === "completed") {
       const totalPrice = isBatch
         ? ordersInBatch.reduce((sum, o) => sum + (o.price || 0), 0)
@@ -778,6 +947,8 @@ export default function OrdersPage() {
     setModelImageUrl(order.modelImageUrl || null);
     setIsLocked(false);
     setManualPrice(order.price || 0);
+    setOrderComponents(normalizeOrderComponents(order.components));
+    setOrderPackaging(normalizeOrderPackaging(order.packaging));
     setBasket([]);
     setIsCalculatorOpen(true);
   };
@@ -805,6 +976,8 @@ export default function OrdersPage() {
     setManualPrice(0);
     setPackagingCost(0);
     setHardwareCost(0);
+    setOrderComponents([]);
+    setOrderPackaging({});
     setCustomElectricityRate(null);
     setCustomPrinterWatt(null);
     setCustomWearRate(null);
@@ -857,6 +1030,8 @@ export default function OrdersPage() {
       const hard = resolveOptionHardwareCost(option, product);
       setPackagingCost(Number(pack) || 0);
       setHardwareCost(Number(hard) || 0);
+      setOrderComponents(normalizeOrderComponents(option.items || product.items));
+      setOrderPackaging(normalizeOrderPackaging(option.packagingConfig));
 
       const price =
         option.finalPrice ||
@@ -896,6 +1071,8 @@ export default function OrdersPage() {
       const hard = resolveOptionHardwareCost(defaultOpt, product);
       setPackagingCost(Number(pack) || 0);
       setHardwareCost(Number(hard) || 0);
+      setOrderComponents(normalizeOrderComponents(defaultOpt?.items || product.items));
+      setOrderPackaging(normalizeOrderPackaging(defaultOpt?.packagingConfig));
 
       const price =
         defaultOpt?.finalPrice ||
@@ -967,6 +1144,8 @@ export default function OrdersPage() {
       modelImageUrl,
       packagingCost,
       hardwareCost,
+      components: orderComponents,
+      packaging: orderPackaging,
     };
     if (clientName.trim()) {
       saveClientName(clientName);
@@ -981,6 +1160,8 @@ export default function OrdersPage() {
     setQtyPart(1);
     setPackagingCost(0);
     setHardwareCost(0);
+    setOrderComponents([]);
+    setOrderPackaging({});
     setModelImageUrl(null);
     setIsLocked(true);
     showToast(`Model "${item.modelName}" berhasil ditambahkan ke Batch!`);
@@ -1007,6 +1188,8 @@ export default function OrdersPage() {
     setDueDate(item.dueDate || "");
     setPackagingCost(item.packagingCost || 0);
     setHardwareCost(item.hardwareCost || 0);
+    setOrderComponents(normalizeOrderComponents(item.components));
+    setOrderPackaging(normalizeOrderPackaging(item.packaging));
     setIsLocked(item.isLocked);
     if (!item.isLocked) {
       setManualPrice(item.price);
@@ -1302,6 +1485,10 @@ _Terima kasih telah memesan di GOOCANAN!_`;
               dueDate,
               source,
               modelImageUrl,
+              packagingCost,
+              hardwareCost,
+              components: orderComponents,
+              packaging: orderPackaging,
             },
           ];
 
@@ -1332,6 +1519,8 @@ _Terima kasih telah memesan di GOOCANAN!_`;
           weight: Number(item.weight),
           time: Number(item.time),
           dueDate: item.dueDate || null,
+          components: item.components ?? orderComponents,
+          packaging: item.packaging ?? orderPackaging,
         };
 
         const res = await fetch(`/api/flow/orders/${editingOrder.id}`, {
@@ -1381,6 +1570,8 @@ _Terima kasih telah memesan di GOOCANAN!_`;
             weight: Number(item.weight),
             time: Number(item.time),
             dueDate: item.dueDate || null,
+            components: item.components ?? orderComponents,
+            packaging: item.packaging ?? orderPackaging,
             items: [
               {
                 inventoryId: activeSpool?.id || null,
@@ -1414,6 +1605,372 @@ _Terima kasih telah memesan di GOOCANAN!_`;
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  // Shared UI: Non-3D Component Parts Selector (Dipakai di Detail Pesanan & Kalkulator)
+  const renderNon3DComponentsEditor = (
+    comps: OrderComponentPart[],
+    setComps: (next: OrderComponentPart[]) => void,
+    orderQty: number,
+    onCostSync?: (hardwarePerSet: number) => void
+  ) => {
+    const syncComps = (next: OrderComponentPart[]) => {
+      setComps(next);
+      if (onCostSync) {
+        const non3dTotal = next
+          .filter((c) => c.partType === "non_3d")
+          .reduce(
+            (sum, c) =>
+              sum + Math.max(0, Number(c.unitPrice || 0)) * Math.max(1, Number(c.qtyPart) || 1),
+            0
+          );
+        onCostSync(Math.round(non3dTotal));
+      }
+    };
+
+    const non3dList = comps.filter((c) => c.partType === "non_3d");
+    const print3dList = comps.filter((c) => c.partType === "3d_print");
+
+    return (
+      <div className="space-y-2.5">
+        {print3dList.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {print3dList.map((c) => (
+              <span
+                key={c.id}
+                className="text-[10px] font-semibold px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300"
+              >
+                🖨️ {c.name} ({c.qtyPart}x)
+              </span>
+            ))}
+          </div>
+        )}
+
+        {non3dList.length === 0 ? (
+          <div className="p-3 rounded-xl bg-slate-950/60 border border-dashed border-slate-800 text-[11px] text-slate-500 text-center">
+            Belum ada part komponen non-3D (magnet, gantungan kunci, baut, dll).
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {comps.map((comp, idx) => {
+              if (comp.partType !== "non_3d") return null;
+              const reqQty = Math.max(1, Number(comp.qtyPart) || 1) * Math.max(1, orderQty || 1);
+              const matchedAsset = comp.selectedAssetId
+                ? partStockAssets.find((a) => a.id === comp.selectedAssetId) ||
+                  assets.find((a) => a.id === comp.selectedAssetId)
+                : undefined;
+              const isLinked = !!matchedAsset;
+              const isEnough = isLinked && Number(matchedAsset.quantity || 0) >= reqQty;
+
+              return (
+                <div
+                  key={comp.id || idx}
+                  className={`p-3 rounded-xl border space-y-2 ${
+                    isEnough
+                      ? "bg-emerald-950/20 border-emerald-500/30"
+                      : "bg-amber-950/20 border-amber-500/30"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-white">
+                        {comp.name || comp.otherPartCategory || "Part Tambahan"}
+                      </span>
+                      {comp.otherPartCategory && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-semibold">
+                          {comp.otherPartCategory}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {!isLinked ? (
+                        <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                          ⚠ Belum dipilih dari stok (butuh {reqQty} pcs)
+                        </span>
+                      ) : !isEnough ? (
+                        <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                          ✕ Stok kurang ({matchedAsset.quantity ?? 0}/{reqQty} pcs)
+                        </span>
+                      ) : (
+                        <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                          ✓ Ready ({matchedAsset.quantity ?? 0} pcs, pakai {reqQty})
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => syncComps(comps.filter((_, i) => i !== idx))}
+                        className="text-slate-500 hover:text-rose-400 p-1"
+                        title="Hapus Part"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <div className="sm:col-span-6">
+                      <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
+                        Pilih dari Stok Part Komponen
+                      </label>
+                      <select
+                        value={comp.selectedAssetId || ""}
+                        onChange={(e) => {
+                          const aid = e.target.value || null;
+                          const asset = partStockAssets.find((a) => a.id === aid);
+                          const next = comps.map((c, i) =>
+                            i === idx
+                              ? {
+                                  ...c,
+                                  selectedAssetId: aid,
+                                  name: asset ? asset.name : c.name,
+                                  otherPartCategory:
+                                    asset?.partCategory || c.otherPartCategory || null,
+                                  unitPrice: asset
+                                    ? Number(asset.price) || 0
+                                    : Number(c.unitPrice || 0),
+                                }
+                              : c
+                          );
+                          syncComps(next);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-rose-500"
+                      >
+                        <option value="">-- Input Manual / Belum Dipilih --</option>
+                        {partStockAssets.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name} ({a.partCategory || "Part"}) — Stok: {a.quantity ?? 0} pcs
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-4">
+                      <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
+                        Nama Part {comp.selectedAssetId ? "(Stok)" : "(Manual)"}
+                      </label>
+                      <input
+                        type="text"
+                        value={comp.name}
+                        placeholder="Misal: Magnet 5x2mm"
+                        onChange={(e) => {
+                          const next = comps.map((c, i) =>
+                            i === idx ? { ...c, name: e.target.value } : c
+                          );
+                          syncComps(next);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
+                        Qty / Set
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={comp.qtyPart}
+                        onChange={(e) => {
+                          const val = Math.max(1, Number(e.target.value) || 1);
+                          const next = comps.map((c, i) =>
+                            i === idx ? { ...c, qtyPart: val } : c
+                          );
+                          syncComps(next);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() =>
+            syncComps([
+              ...comps,
+              {
+                id: `non3d-${Date.now()}`,
+                name: "",
+                partType: "non_3d",
+                otherPartCategory: "Magnet",
+                qtyPart: 1,
+                unitPrice: 0,
+                selectedAssetId: null,
+              },
+            ])
+          }
+          className="text-[11px] font-bold text-amber-300 hover:text-amber-200 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20 transition-all inline-flex items-center gap-1.5"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Tambah Part Komponen Non-3D</span>
+        </button>
+      </div>
+    );
+  };
+
+  // Shared UI: Packaging Checklist & Stock Selector (Cardboard, Bubblewrap, Mail Wrap)
+  const renderPackagingEditor = (
+    pkg: OrderPackagingConfig,
+    setPkg: (next: OrderPackagingConfig) => void,
+    onCostSync?: (packCost: number) => void
+  ) => {
+    const updateSlot = (
+      slotKey: keyof OrderPackagingConfig,
+      patch: Partial<{ enabled: boolean; assetId: string | null; name: string | null; qty: number; unitCost: number | string | null }>
+    ) => {
+      const prevSlot = pkg[slotKey] || {
+        enabled: false,
+        assetId: null,
+        name: PACKAGING_SLOTS.find((s) => s.key === slotKey)?.shortLabel || slotKey,
+        qty: 1,
+        unitCost: 0,
+      };
+      const next: OrderPackagingConfig = {
+        ...pkg,
+        [slotKey]: { ...prevSlot, ...patch },
+      };
+      setPkg(next);
+      if (onCostSync) {
+        const total = PACKAGING_SLOTS.reduce((sum, s) => {
+          const sl = next[s.key];
+          if (!sl?.enabled) return sum;
+          return sum + Math.max(0, Number(sl.unitCost || 0)) * Math.max(1, Number(sl.qty) || 1);
+        }, 0);
+        onCostSync(Math.round(total));
+      }
+    };
+
+    return (
+      <div className="space-y-2">
+        {PACKAGING_SLOTS.map((slotDef) => {
+          const slot = pkg[slotDef.key] || {
+            enabled: false,
+            assetId: null,
+            name: slotDef.shortLabel,
+            qty: 1,
+            unitCost: 0,
+          };
+          const { matched, others } = splitPackagingAssetsBySlot(assets, slotDef.key);
+          const selectedAsset = slot.assetId
+            ? assets.find((a) => a.id === slot.assetId)
+            : undefined;
+          const isReady =
+            !!selectedAsset &&
+            Number(selectedAsset.quantity || 0) >= Math.max(1, Number(slot.qty) || 1);
+
+          return (
+            <div
+              key={slotDef.key}
+              className={`p-3 rounded-xl border transition-all ${
+                !slot.enabled
+                  ? "bg-slate-950/50 border-slate-800/80"
+                  : isReady
+                  ? "bg-emerald-950/20 border-emerald-500/30"
+                  : "bg-amber-950/20 border-amber-500/30"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(slot.enabled)}
+                    onChange={(e) =>
+                      updateSlot(slotDef.key, {
+                        enabled: e.target.checked,
+                        name: slot.name || slotDef.shortLabel,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-rose-500 cursor-pointer"
+                  />
+                  <span className="text-xs font-bold text-white">{slotDef.label}</span>
+                </label>
+
+                {slot.enabled && (
+                  <span
+                    className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${
+                      !selectedAsset
+                        ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                        : !isReady
+                        ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
+                        : "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                    }`}
+                  >
+                    {!selectedAsset
+                      ? "⚠ Belum pilih stok"
+                      : !isReady
+                      ? `✕ Stok kurang (${selectedAsset.quantity ?? 0}/${slot.qty})`
+                      : `✓ Ready (Stok: ${selectedAsset.quantity ?? 0})`}
+                  </span>
+                )}
+              </div>
+
+              {slot.enabled && (
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 mt-2.5">
+                  <div className="sm:col-span-9">
+                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
+                      Pilih Stok {slotDef.shortLabel}
+                    </label>
+                    <select
+                      value={slot.assetId || ""}
+                      onChange={(e) => {
+                        const aid = e.target.value || null;
+                        const asset = assets.find((a) => a.id === aid);
+                        updateSlot(slotDef.key, {
+                          assetId: aid,
+                          name: asset ? asset.name : slotDef.shortLabel,
+                          unitCost: asset ? Number(asset.price) || 0 : Number(slot.unitCost || 0),
+                        });
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-rose-500"
+                    >
+                      <option value="">-- Input Manual / Belum Dipilih --</option>
+                      {matched.length > 0 && (
+                        <optgroup label={`Stok ${slotDef.shortLabel}`}>
+                          {matched.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name} {a.size ? `(${a.size})` : ""} — Stok: {a.quantity ?? 0}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {others.length > 0 && (
+                        <optgroup label="Stok Kemasan Lainnya">
+                          {others.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name} {a.size ? `(${a.size})` : ""} — Stok: {a.quantity ?? 0}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
+                      Qty Pakai
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={slot.qty}
+                      onChange={(e) =>
+                        updateSlot(slotDef.key, {
+                          qty: Math.max(1, Number(e.target.value) || 1),
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
   };
 
   return (
@@ -1615,6 +2172,38 @@ _Terima kasih telah memesan di GOOCANAN!_`;
               </div>
             </div>
 
+            {/* Global Stock Readiness Alert Banner */}
+            {!loading && globalUnreadyStats.totalUnreadyItems > 0 && (
+              <div className="mb-5 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start sm:items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/30 text-amber-300 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs sm:text-sm font-black text-amber-200">
+                      Peringatan Stok Part &amp; Packaging Belum Ready ({globalUnreadyStats.totalUnreadyItems} Item)
+                    </h4>
+                    <p className="text-[11px] text-amber-200/80 mt-0.5">
+                      Ada <strong className="text-white">{globalUnreadyStats.unreadyComponentsCount} part komponen</strong> dan{" "}
+                      <strong className="text-white">{globalUnreadyStats.unreadyPackagingCount} item packaging</strong> pada{" "}
+                      <strong className="text-white">{globalUnreadyStats.ordersWithIssues} pesanan aktif</strong> yang belum dipilih dari stok atau stoknya kurang. Klik kartu/baris pesanan untuk memilih stok sebelum status diubah ke <strong>Shipped / Completed</strong>.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOnlyUnreadyFilter((prev) => !prev)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-all shrink-0 ${
+                    onlyUnreadyFilter
+                      ? "bg-amber-500 text-slate-950 border-amber-400 shadow-lg shadow-amber-500/20"
+                      : "bg-slate-900/90 text-amber-300 border-amber-500/40 hover:bg-amber-500/20"
+                  }`}
+                >
+                  {onlyUnreadyFilter ? "Tampilkan Semua Pesanan" : `Filter Belum Ready (${globalUnreadyStats.ordersWithIssues})`}
+                </button>
+              </div>
+            )}
+
             {/* Orders Loading / Error / Empty / Render */}
             {loading ? (
               <div className="text-center py-24 bg-slate-900/40 rounded-3xl border border-slate-800 text-slate-400 text-sm animate-pulse flex flex-col items-center justify-center gap-3">
@@ -1750,11 +2339,13 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                           const SourceIcon = sourceConfig.Icon;
                           const orderRealCost = calculateOrderRealCost(order, settings, spools);
                           const orderCost = orderRealCost.realHpp;
+                          const readiness = orderReadinessMap.get(order.id);
 
                           return (
                             <div
                               key={order.id}
-                              className={`bg-slate-900/80 rounded-2xl p-4 sm:p-5 border border-slate-800 shadow-xl group hover:border-rose-500/40 transition-all relative overflow-hidden ${
+                              onClick={() => openDetailOrderModal(order)}
+                              className={`bg-slate-900/80 rounded-2xl p-4 sm:p-5 border border-slate-800 shadow-xl group hover:border-rose-500/40 transition-all relative overflow-hidden cursor-pointer ${
                                 isBatch ? "border-slate-800/40 shadow-none bg-slate-950/60" : ""
                               }`}
                             >
@@ -1769,7 +2360,7 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                                       • Masuk: {formatOrderDate(order.createdAt)}
                                     </span>
                                   </div>
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex items-center gap-2 flex-wrap">
                                     <span className="text-sm font-mono font-bold text-white">
                                       #{order.orderNumber}
                                     </span>
@@ -1779,11 +2370,22 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                                       <SourceIcon className="w-2.5 h-2.5" />
                                       {sourceConfig.label}
                                     </span>
+                                    {readiness && readiness.unreadyCount > 0 ? (
+                                      <span className="inline-flex items-center gap-1 text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                        <AlertTriangle className="w-2.5 h-2.5" />
+                                        {readiness.unreadyCount} Part/Pack Belum Ready
+                                      </span>
+                                    ) : readiness && readiness.totalTrackedItems > 0 ? (
+                                      <span className="inline-flex items-center gap-1 text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                        <CheckCircle2 className="w-2.5 h-2.5" />
+                                        {readiness.totalTrackedItems} Part/Pack Ready
+                                      </span>
+                                    ) : null}
                                   </div>
                                 </div>
 
                                 {/* Action Buttons */}
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                                   {!isBatch && (
                                     <>
                                       <button
@@ -1920,7 +2522,7 @@ _Terima kasih telah memesan di GOOCANAN!_`;
 
                               {/* Card Footer */}
                               <div className="pt-3 border-t border-slate-800/80 flex justify-between items-center relative z-10">
-                                <div>
+                                <div onClick={(e) => e.stopPropagation()}>
                                   <select
                                     value={order.status}
                                     onChange={(e) =>
@@ -2000,9 +2602,14 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                         const sourceKey = order.source ? order.source.toLowerCase() : "direct";
                         const sourceConfig = SOURCE_CONFIG[sourceKey] || SOURCE_CONFIG.direct!;
                         const SourceIcon = sourceConfig.Icon;
+                        const readiness = orderReadinessMap.get(order.id);
 
                         return (
-                          <tr key={order.id} className="hover:bg-slate-800/30 transition-colors">
+                          <tr
+                            key={order.id}
+                            onClick={() => openDetailOrderModal(order)}
+                            className="hover:bg-slate-800/30 transition-colors cursor-pointer"
+                          >
                             <td className="py-3.5 px-4 font-mono font-bold text-white text-sm">
                               <div>#{order.orderNumber}</div>
                               <div className="text-[10px] text-slate-400 font-mono font-normal mt-0.5">
@@ -2017,6 +2624,15 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                                     {order.sku}
                                   </span>
                                 )}
+                                {readiness && readiness.unreadyCount > 0 ? (
+                                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                    ⚠ {readiness.unreadyCount} Part/Pack Belum Ready
+                                  </span>
+                                ) : readiness && readiness.totalTrackedItems > 0 ? (
+                                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                    ✓ Part/Pack Ready
+                                  </span>
+                                ) : null}
                               </div>
                               <p className="text-[11px] text-slate-400 font-mono mt-0.5">
                                 {order.materialType || "PLA"} • {order.layerHeight || "0.20"}mm •{" "}
@@ -2050,7 +2666,7 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                                 );
                               })()}
                             </td>
-                            <td className="py-3.5 px-4">
+                            <td className="py-3.5 px-4" onClick={(e) => e.stopPropagation()}>
                               <select
                                 value={order.status}
                                 onChange={(e) =>
@@ -2071,7 +2687,7 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                                 <option value="cancelled">Cancelled</option>
                               </select>
                             </td>
-                            <td className="py-3.5 px-4 text-right">
+                            <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                               <div className="flex items-center justify-end gap-1.5">
                                 <button
                                   onClick={() => handleOpenExportOrder(order)}
@@ -2657,6 +3273,83 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                 </div>
               </div>
 
+              {/* Checklist Part Komponen Tambahan & Packaging */}
+              {(() => {
+                const spkOrders: Order[] = printOrderData.isBatch
+                  ? printOrderData.data.orders || []
+                  : [printOrderData.data];
+                const non3dEntries = spkOrders.flatMap((o) =>
+                  normalizeOrderComponents(o.components)
+                    .filter((c) => c.partType === "non_3d")
+                    .map((c) => ({
+                      orderNumber: o.orderNumber,
+                      name: c.name || c.otherPartCategory || "Part Tambahan",
+                      category: c.otherPartCategory || "Part",
+                      qtyTotal: Math.max(1, Number(c.qtyPart) || 1) * Math.max(1, Number(o.quantity) || 1),
+                      asset: c.selectedAssetId ? assets.find((a) => a.id === c.selectedAssetId) : undefined,
+                    }))
+                );
+                const pkgEntries = spkOrders.flatMap((o) => {
+                  const pkg = normalizeOrderPackaging(o.packaging);
+                  return PACKAGING_SLOTS.filter((s) => pkg[s.key]?.enabled).map((s) => {
+                    const sl = pkg[s.key]!;
+                    return {
+                      orderNumber: o.orderNumber,
+                      slotLabel: s.shortLabel,
+                      name: sl.name || s.shortLabel,
+                      qty: Math.max(1, Number(sl.qty) || 1),
+                      asset: sl.assetId ? assets.find((a) => a.id === sl.assetId) : undefined,
+                    };
+                  });
+                });
+
+                if (non3dEntries.length === 0 && pkgEntries.length === 0) return null;
+
+                return (
+                  <div className="pt-2 border-t border-slate-200 space-y-2">
+                    <span className="font-bold text-[11px] uppercase tracking-wider text-slate-800 block">
+                      Part Komponen Tambahan &amp; Kemasan (Packing List):
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px]">
+                      {non3dEntries.map((p, i) => (
+                        <div
+                          key={`spk-part-${i}`}
+                          className="flex items-center justify-between gap-2 border border-slate-300 px-2.5 py-1.5 rounded-lg bg-slate-50"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="w-3.5 h-3.5 border border-slate-400 rounded inline-block shrink-0" />
+                            <span>
+                              <strong className="text-slate-900">{p.name}</strong> ({p.category})
+                              {printOrderData.isBatch ? ` [#${p.orderNumber}]` : ""}
+                            </span>
+                          </div>
+                          <span className="font-mono font-bold text-slate-900 shrink-0">
+                            {p.qtyTotal} pcs {p.asset ? "✓" : "(Manual)"}
+                          </span>
+                        </div>
+                      ))}
+                      {pkgEntries.map((pk, i) => (
+                        <div
+                          key={`spk-pkg-${i}`}
+                          className="flex items-center justify-between gap-2 border border-slate-300 px-2.5 py-1.5 rounded-lg bg-amber-50/70"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="w-3.5 h-3.5 border border-slate-400 rounded inline-block shrink-0" />
+                            <span>
+                              <strong className="text-slate-900">{pk.slotLabel}:</strong> {pk.name}
+                              {printOrderData.isBatch ? ` [#${pk.orderNumber}]` : ""}
+                            </span>
+                          </div>
+                          <span className="font-mono font-bold text-slate-900 shrink-0">
+                            {pk.qty} pcs {pk.asset ? "✓" : "(Manual)"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* QC / SOP Checklist */}
               <div className="pt-2 border-t border-slate-200">
                 <span className="font-bold text-[11px] uppercase tracking-wider text-slate-800 block mb-2">
@@ -2732,6 +3425,192 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
           </div>
         </div>
       )}
+
+      {/* ==================================================================== */}
+      {/* ORDER DETAIL & STOCK READINESS MODAL                                 */}
+      {/* ==================================================================== */}
+      {detailOrder && (() => {
+        const liveReadiness = evaluateOrderStockReadiness(
+          {
+            quantity: detailOrder.quantity,
+            components: detailComponents,
+            packaging: detailPackaging,
+          },
+          assets
+        );
+        const canShipOrComplete = liveReadiness.isReadyToShipOrComplete;
+        const alreadyCompleted = detailOrder.status === "completed";
+
+        return (
+          <div
+            className="fixed inset-0 z-[480] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+            onClick={() => setDetailOrder(null)}
+          >
+            <div
+              className="bg-slate-900 border border-slate-800 w-full max-w-3xl max-h-[90vh] rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col gap-4 overflow-hidden text-slate-100"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Header */}
+              <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3.5 shrink-0">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-mono font-black px-2 py-0.5 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                      #{detailOrder.orderNumber}
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-lg border ${
+                        ORDER_STATUS[detailOrder.status]?.selectClass ||
+                        "text-slate-300 border-slate-700"
+                      }`}
+                    >
+                      {ORDER_STATUS[detailOrder.status]?.label || detailOrder.status}
+                    </span>
+                    {!canShipOrComplete ? (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 inline-flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3" />
+                        {liveReadiness.unreadyCount} Item Belum Ready di Stok
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Stok Part &amp; Packaging Ready
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-lg font-black text-white mt-1.5">
+                    {detailOrder.modelName}
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Klien: <strong className="text-slate-200">{detailOrder.clientName}</strong> • Qty Order:{" "}
+                    <strong className="text-white">{detailOrder.quantity} Set</strong> • Material:{" "}
+                    {detailOrder.materialType || "PLA"} ({detailOrder.materialColor || "-"}) • Total:{" "}
+                    <strong className="text-rose-400 font-mono">{formatIDR(detailOrder.price)}</strong>
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setDetailOrder(null)}
+                  className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Scrollable Body */}
+              <div className="flex-1 overflow-y-auto space-y-5 pr-1">
+                {/* 1. Komponen Part Section */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                      <Wrench className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Komponen Part Pesanan (Stok Part Tambahan)</span>
+                    </h4>
+                    <span className="text-[10px] text-slate-400">
+                      Qty dikalikan {detailOrder.quantity || 1} set pesanan
+                    </span>
+                  </div>
+                  {renderNon3DComponentsEditor(
+                    detailComponents,
+                    setDetailComponents,
+                    detailOrder.quantity || 1
+                  )}
+                </div>
+
+                {/* 2. Packaging Section */}
+                <div className="space-y-2 pt-3 border-t border-slate-800/80">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                    <Boxes className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Packaging / Kemasan (Cardboard, Bubblewrap, Mail Wrap)</span>
+                  </h4>
+                  {renderPackagingEditor(detailPackaging, setDetailPackaging)}
+                </div>
+              </div>
+
+              {/* Modal Footer Actions */}
+              <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = detailOrder;
+                      setDetailOrder(null);
+                      openCalculatorWithOrder(target);
+                    }}
+                    className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+                  >
+                    Edit di Calculator
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrintOrderData({ isBatch: false, data: { ...detailOrder, components: detailComponents, packaging: detailPackaging } });
+                    }}
+                    className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 inline-flex items-center gap-1.5"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>SPK</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isSavingDetail}
+                    onClick={() => handleSaveDetailOrder()}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 disabled:opacity-50"
+                  >
+                    {isSavingDetail ? "Menyimpan..." : "Simpan Pilihan Stok"}
+                  </button>
+
+                  {!alreadyCompleted && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isSavingDetail || !canShipOrComplete}
+                        onClick={() => handleSaveDetailOrder("shipped")}
+                        title={
+                          canShipOrComplete
+                            ? "Simpan stok & ubah status ke Shipped"
+                            : "Pilih semua part komponen & packaging dari stok terlebih dahulu"
+                        }
+                        className="px-4 py-2 rounded-xl text-xs font-bold bg-cyan-600 hover:bg-cyan-500 text-white disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                      >
+                        Simpan &amp; Shipped
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSavingDetail || !canShipOrComplete}
+                        onClick={async () => {
+                          if (!detailOrder) return;
+                          const ok = await handleSaveDetailOrder();
+                          if (!ok) return;
+                          const updatedOrd: Order = {
+                            ...detailOrder,
+                            components: detailComponents,
+                            packaging: detailPackaging,
+                          };
+                          setDetailOrder(null);
+                          await handleStatusChange(updatedOrd.id, "completed", false, [updatedOrd]);
+                        }}
+                        title={
+                          canShipOrComplete
+                            ? "Simpan stok & selesaikan pesanan (stok otomatis terpotong)"
+                            : "Pilih semua part komponen & packaging dari stok terlebih dahulu"
+                        }
+                        className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                      >
+                        Selesaikan (Potong Stok)
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ==================================================================== */}
       {/* ORDER QUEUE PRINT MODAL (STATUS SELAIN COMPLETE)                    */}
@@ -4110,6 +4989,21 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                                 className="w-full px-3 py-1.5 text-xs font-mono rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500"
                               />
                             </div>
+                          </div>
+
+                          <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                            <p className="text-[10px] font-bold text-slate-300 uppercase">
+                              Komponen Part Non-3D &amp; Packaging dari Stok
+                            </p>
+                            {renderNon3DComponentsEditor(
+                              orderComponents,
+                              setOrderComponents,
+                              qtyOrder,
+                              (hard) => setHardwareCost(hard)
+                            )}
+                            {renderPackagingEditor(orderPackaging, setOrderPackaging, (pack) =>
+                              setPackagingCost(pack)
+                            )}
                           </div>
 
                           <div className="pt-2 border-t border-slate-800/80 grid grid-cols-3 gap-2.5 text-xs">

@@ -213,6 +213,26 @@ export async function POST(req: NextRequest) {
           createdAt: new Date(),
           updatedAt: new Date(),
         });
+      } else if (body.category === "packaging" || body.category === "packing") {
+        await db.insert(schema.flowAssets).values({
+          id: crypto.randomUUID(),
+          workspaceId,
+          userId,
+          name: body.description,
+          category: "packing",
+          partCategory: body.partCategory || null,
+          condition: "new",
+          quantity: numQty,
+          initialQuantity: numQty,
+          price: unitPrice,
+          size: body.size || null,
+          purchaseDate: dateVal,
+          productLink: body.productLink || null,
+          notes: `Dari transaksi: ${body.description}`,
+          transactionId: newTxId,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
       }
     }
 
