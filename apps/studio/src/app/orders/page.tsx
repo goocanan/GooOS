@@ -74,6 +74,10 @@ import {
   evaluateOrderStockReadiness,
   compute3DPartFilamentSummary,
 } from "@/lib/flow/order-parts";
+import {
+  resolveEffectiveOption,
+  flattenProductVariantLeaves,
+} from "@/lib/flow/product-variants";
 
 // ============================================================================
 // TYPES
@@ -473,6 +477,7 @@ export default function OrdersPage() {
   const [pendingProductSelection, setPendingProductSelection] = useState<{
     productId: string;
     optionId?: string | null;
+    subOptionId?: string | null;
   } | null>(null);
 
   const partStockAssets = useMemo(() => assets.filter(isPartStockAsset), [assets]);
@@ -547,6 +552,7 @@ export default function OrdersPage() {
       const urlHardwareCost = params.get("hardwareCost");
       const urlProductId = params.get("productId");
       const urlOptionId = params.get("optionId");
+      const urlSubOptionId = params.get("subOptionId");
 
       setEditingOrder(null);
       if (urlModelName) setModelName(decodeURIComponent(urlModelName));
@@ -565,7 +571,11 @@ export default function OrdersPage() {
       if (urlHardwareCost !== null) setHardwareCost(Math.max(0, Number(urlHardwareCost) || 0));
 
       if (urlProductId) {
-        setPendingProductSelection({ productId: urlProductId, optionId: urlOptionId });
+        setPendingProductSelection({
+          productId: urlProductId,
+          optionId: urlOptionId,
+          subOptionId: urlSubOptionId,
+        });
       } else {
         setOrderComponents([]);
         setOrderPackaging({});
@@ -592,7 +602,7 @@ export default function OrdersPage() {
     }
   }, []);
 
-  // Hydrate components & packaging when launched from Catalog via productId/optionId URL params
+  // Hydrate components & packaging when launched from Catalog via productId/optionId/subOptionId URL params
   useEffect(() => {
     if (!pendingProductSelection || products.length === 0) return;
     const prod = products.find((p) => p.id === pendingProductSelection.productId);
@@ -600,8 +610,29 @@ export default function OrdersPage() {
       const opt = pendingProductSelection.optionId
         ? prod.options?.find((o: any) => o.id === pendingProductSelection.optionId) || prod.options?.[0]
         : prod.options?.[0];
-      setOrderComponents(normalizeOrderComponents(opt?.items || prod.items));
-      setOrderPackaging(normalizeOrderPackaging(opt?.packagingConfig));
+      const subOpt =
+        pendingProductSelection.subOptionId && Array.isArray(opt?.subOptions)
+          ? opt.subOptions.find((s: any) => s.id === pendingProductSelection.subOptionId) || null
+          : Array.isArray(opt?.subOptions) && opt.subOptions.length > 0
+          ? opt.subOptions[0]
+          : null;
+      const effectiveOpt = opt ? resolveEffectiveOption(opt, subOpt) : undefined;
+      const resolvedComps = normalizeOrderComponents(effectiveOpt?.items || prod.items);
+      setOrderComponents(resolvedComps);
+      setOrderPackaging(normalizeOrderPackaging(effectiveOpt?.packagingConfig));
+
+      const first3D = resolvedComps.find((c) => c.partType !== "non_3d");
+      if (first3D) {
+        const filSum = compute3DPartFilamentSummary(first3D, spools as any);
+        if (filSum.slots[0]) {
+          setSelectedMaterialType(filSum.slots[0].materialType || "PLA");
+          setMaterialColor(
+            filSum.isMulticolor
+              ? `Multicolor (${filSum.slots.map((s) => s.colorName).join(", ")})`
+              : filSum.slots[0].colorName || "Black"
+          );
+        }
+      }
     }
     setPendingProductSelection(null);
   }, [pendingProductSelection, products]);
@@ -1014,29 +1045,47 @@ export default function OrdersPage() {
     );
   };
 
-  const handleSelectProduct = (product: ProductItem, option?: any) => {
+  const handleSelectProduct = (product: ProductItem, option?: any, subOption?: any) => {
     if (option) {
-      const optName = option.name || "Opsi";
+      const effectiveOpt = resolveEffectiveOption(option, subOption);
+      const optName = effectiveOpt.name || option.name || "Opsi";
+      const finalSku = subOption?.sku || effectiveOpt.sku || product.sku || "";
       setModelName(`${product.name} (${optName})`);
-      setModelSku(option.sku || product.sku || "");
-      setWeight(option.modelWeight || product.modelWeight || 125);
-      setTime(option.printingTime || product.printingTime || 4.5);
+      setModelSku(finalSku);
+      setWeight(subOption?.modelWeight || effectiveOpt.modelWeight || product.modelWeight || 125);
+      setTime(subOption?.printingTime || effectiveOpt.printingTime || product.printingTime || 4.5);
       setModelImageUrl(product.imageUrl || null);
-      if (option.qtyPart) setQtyPart(option.qtyPart);
+      if (effectiveOpt.qtyPart) setQtyPart(effectiveOpt.qtyPart);
       else if (product.qtyPart) setQtyPart(product.qtyPart);
       if (product.infill) setInfill(String(product.infill).replace("%", ""));
       if (product.layerHeight) setLayerHeight(product.layerHeight);
 
-      const pack = option.packagingCost ?? product.packagingCost ?? 0;
-      const hard = resolveOptionHardwareCost(option, product);
+      const pack = effectiveOpt.packagingCost ?? product.packagingCost ?? 0;
+      const hard = resolveOptionHardwareCost(effectiveOpt, product);
       setPackagingCost(Number(pack) || 0);
       setHardwareCost(Number(hard) || 0);
-      setOrderComponents(normalizeOrderComponents(option.items || product.items));
-      setOrderPackaging(normalizeOrderPackaging(option.packagingConfig));
+      const resolvedComps = normalizeOrderComponents(effectiveOpt.items || product.items);
+      setOrderComponents(resolvedComps);
+      setOrderPackaging(normalizeOrderPackaging(effectiveOpt.packagingConfig));
+
+      const first3D = resolvedComps.find((c) => c.partType !== "non_3d");
+      if (first3D) {
+        const filSum = compute3DPartFilamentSummary(first3D, spools as any);
+        if (filSum.slots[0]) {
+          setSelectedMaterialType(filSum.slots[0].materialType || "PLA");
+          setMaterialColor(
+            filSum.isMulticolor
+              ? `Multicolor (${filSum.slots.map((s) => s.colorName).join(", ")})`
+              : filSum.slots[0].colorName || "Black"
+          );
+        }
+      }
 
       const price =
-        option.finalPrice ||
-        option.manualPrice ||
+        subOption?.finalPrice ||
+        subOption?.manualPrice ||
+        effectiveOpt.finalPrice ||
+        effectiveOpt.manualPrice ||
         product.finalPrice ||
         product.manualPrice ||
         0;
@@ -1050,32 +1099,42 @@ export default function OrdersPage() {
       setIsCatalogOpen(false);
       setExpandedCatalogProductId(null);
       showToast(
-        `Varian "${product.name} (${optName})" ${option.sku ? `[SKU: ${option.sku}] ` : ""}berhasil dimuat ke form!`
+        `Varian "${product.name} (${optName})" ${finalSku ? `[SKU: ${finalSku}] ` : ""}berhasil dimuat ke form!`
       );
     } else {
       const defaultOpt = product.options?.[0];
+      const defaultSub =
+        Array.isArray(defaultOpt?.subOptions) && defaultOpt.subOptions.length > 0
+          ? defaultOpt.subOptions[0]
+          : null;
+      const effectiveDefault = defaultOpt ? resolveEffectiveOption(defaultOpt, defaultSub) : null;
       const optName =
-        defaultOpt?.name && defaultOpt.name !== "Default" && defaultOpt.name !== "Opsi 1"
-          ? `${product.name} (${defaultOpt.name})`
+        effectiveDefault?.name &&
+        effectiveDefault.name !== "Default" &&
+        effectiveDefault.name !== "Opsi 1"
+          ? `${product.name} (${effectiveDefault.name})`
           : product.name;
+      const finalSku = defaultSub?.sku || defaultOpt?.sku || product.sku || "";
       setModelName(optName);
-      setModelSku(defaultOpt?.sku || product.sku || "");
-      setWeight(defaultOpt?.modelWeight || product.modelWeight || 125);
-      setTime(defaultOpt?.printingTime || product.printingTime || 4.5);
+      setModelSku(finalSku);
+      setWeight(defaultSub?.modelWeight || defaultOpt?.modelWeight || product.modelWeight || 125);
+      setTime(defaultSub?.printingTime || defaultOpt?.printingTime || product.printingTime || 4.5);
       setModelImageUrl(product.imageUrl || null);
       if (defaultOpt?.qtyPart) setQtyPart(defaultOpt.qtyPart);
       else if (product.qtyPart) setQtyPart(product.qtyPart);
       if (product.infill) setInfill(String(product.infill).replace("%", ""));
       if (product.layerHeight) setLayerHeight(product.layerHeight);
 
-      const pack = defaultOpt?.packagingCost ?? product.packagingCost ?? 0;
-      const hard = resolveOptionHardwareCost(defaultOpt, product);
+      const pack = effectiveDefault?.packagingCost ?? defaultOpt?.packagingCost ?? product.packagingCost ?? 0;
+      const hard = resolveOptionHardwareCost(effectiveDefault || defaultOpt, product);
       setPackagingCost(Number(pack) || 0);
       setHardwareCost(Number(hard) || 0);
-      setOrderComponents(normalizeOrderComponents(defaultOpt?.items || product.items));
-      setOrderPackaging(normalizeOrderPackaging(defaultOpt?.packagingConfig));
+      setOrderComponents(normalizeOrderComponents(effectiveDefault?.items || defaultOpt?.items || product.items));
+      setOrderPackaging(normalizeOrderPackaging(effectiveDefault?.packagingConfig || defaultOpt?.packagingConfig));
 
       const price =
+        defaultSub?.finalPrice ||
+        defaultSub?.manualPrice ||
         defaultOpt?.finalPrice ||
         defaultOpt?.manualPrice ||
         product.finalPrice ||
@@ -1091,7 +1150,7 @@ export default function OrdersPage() {
       setIsCatalogOpen(false);
       setExpandedCatalogProductId(null);
       showToast(
-        `Produk "${product.name}" ${product.sku || defaultOpt?.sku ? `[SKU: ${product.sku || defaultOpt?.sku}] ` : ""}berhasil dimuat ke form!`
+        `Produk "${product.name}" ${finalSku ? `[SKU: ${finalSku}] ` : ""}berhasil dimuat ke form!`
       );
     }
   };
@@ -5257,8 +5316,10 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                     (p.category || "General") === activeCatalogCategory
                 )
                 .map((product) => {
+                  const variantLeaves = flattenProductVariantLeaves(product.options);
                   const hasOptions =
-                    Array.isArray(product.options) && product.options.length > 1;
+                    (Array.isArray(product.options) && product.options.length > 1) ||
+                    variantLeaves.length > 1;
                   const isExpanded = expandedCatalogProductId === product.id;
 
                   return (
@@ -5272,7 +5333,11 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                           if (hasOptions) {
                             setExpandedCatalogProductId(isExpanded ? null : product.id);
                           } else {
-                            handleSelectProduct(product);
+                            handleSelectProduct(
+                              product,
+                              product.options?.[0],
+                              product.options?.[0]?.subOptions?.[0]
+                            );
                           }
                         }}
                         className="w-full hover:bg-slate-900/80 p-3.5 flex gap-3 text-left transition-all active:scale-[0.99]"
@@ -5292,7 +5357,7 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                               </h4>
                               {hasOptions ? (
                                 <span className="text-[9px] bg-rose-500/15 text-rose-300 border border-rose-500/30 px-1.5 py-0.5 rounded-full font-bold">
-                                  {product.options!.length} Varian
+                                  {variantLeaves.length} Varian
                                 </span>
                               ) : product.sku ? (
                                 <span className="text-[9px] font-mono text-slate-400 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800">
@@ -5327,30 +5392,47 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                         </div>
                       </button>
 
-                      {/* Expandable Variants / Options List */}
+                      {/* Expandable Variants / 2-Level Options List */}
                       {hasOptions && isExpanded && (
                         <div className="bg-slate-900/90 border-t border-slate-800/80 p-2.5 space-y-1.5 animate-in fade-in duration-150">
                           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-1">
-                            Pilih Opsi / Varian Produk:
+                            Pilih Opsi / Kombinasi Varian Produk:
                           </p>
-                          {product.options!.map((opt, oIdx) => {
-                            const optName = opt.name || `Opsi ${oIdx + 1}`;
-                            const optSku = opt.sku || product.sku || "-";
+                          {variantLeaves.map((lv, lIdx) => {
+                            const optName = lv.label || `Varian ${lIdx + 1}`;
+                            const optSku =
+                              lv.subOption?.sku || lv.parentOption.sku || product.sku || "-";
                             const optPrice =
-                              opt.finalPrice ||
-                              opt.manualPrice ||
+                              lv.subOption?.finalPrice ||
+                              lv.subOption?.manualPrice ||
+                              lv.parentOption.finalPrice ||
+                              lv.parentOption.manualPrice ||
                               product.finalPrice ||
                               product.manualPrice ||
                               0;
-                            const optWeight = opt.modelWeight || product.modelWeight || 125;
-                            const optTime = opt.printingTime || product.printingTime || 4.5;
-                            const optPart = opt.qtyPart || product.qtyPart || 1;
+                            const optWeight =
+                              lv.subOption?.modelWeight ||
+                              lv.parentOption.modelWeight ||
+                              product.modelWeight ||
+                              125;
+                            const optTime =
+                              lv.subOption?.printingTime ||
+                              lv.parentOption.printingTime ||
+                              product.printingTime ||
+                              4.5;
+                            const optPart =
+                              lv.subOption?.qtyPart ||
+                              lv.parentOption.qtyPart ||
+                              product.qtyPart ||
+                              1;
 
                             return (
                               <button
-                                key={opt.id || oIdx}
+                                key={`${lv.parentOption.id || lv.parentIndex}-${lv.subOption?.id || lIdx}`}
                                 type="button"
-                                onClick={() => handleSelectProduct(product, opt)}
+                                onClick={() =>
+                                  handleSelectProduct(product, lv.parentOption, lv.subOption)
+                                }
                                 className="w-full bg-slate-950 hover:bg-rose-500/10 border border-slate-800 hover:border-rose-500/40 rounded-xl p-2.5 flex items-center justify-between text-left transition group/opt"
                               >
                                 <div className="min-w-0 pr-2">

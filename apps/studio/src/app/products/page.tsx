@@ -72,6 +72,13 @@ import {
   normalizeOrderPackaging,
   compute3DPartFilamentSummary,
 } from "@/lib/flow/order-parts";
+import {
+  type ProductSubOption,
+  type SubOptionFilamentOverride,
+  resolveEffectiveOption,
+  flattenProductVariantLeaves,
+  getSubOptionColorPreview,
+} from "@/lib/flow/product-variants";
 
 // ============================================================================
 // TYPES
@@ -113,6 +120,9 @@ interface ProductOption {
   id: string;
   name: string;
   sku?: string | null;
+  optionGroupLabel?: string;
+  subOptionGroupLabel?: string;
+  subOptions?: ProductSubOption[];
   pricingMode: "total_modal" | "per_item";
   items: ComponentItem[];
   
@@ -224,6 +234,9 @@ export default function ProductCatalogPage() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [selectedProductDetail, setSelectedProductDetail] = useState<Product | null>(null);
   const [detailActiveOptionIndex, setDetailActiveOptionIndex] = useState(0);
+  const [detailActiveSubOptionIndex, setDetailActiveSubOptionIndex] = useState(0);
+  const [orderModalParentIndex, setOrderModalParentIndex] = useState(0);
+  const [orderModalSubIndex, setOrderModalSubIndex] = useState(0);
   const [viewingImage, setViewingImage] = useState<string | null>(null);
   const [activeLinkMenu, setActiveLinkMenu] = useState<string | null>(null);
   const [expandedProductItems, setExpandedProductItems] = useState<string | null>(null);
@@ -420,6 +433,7 @@ export default function ProductCatalogPage() {
 
   // Form State
   const [activeOptionIndex, setActiveOptionIndex] = useState(0);
+  const [activeSubOptionIndex, setActiveSubOptionIndex] = useState<number>(0);
   const [formData, setFormData] = useState<{
     name: string;
     sku: string;
@@ -430,6 +444,8 @@ export default function ProductCatalogPage() {
     link1: string;
     link2: string;
     notes: string;
+    optionGroupLabel: string;
+    subOptionGroupLabel: string;
     options: ProductOption[];
   }>({
     name: "",
@@ -441,6 +457,8 @@ export default function ProductCatalogPage() {
     link1: "",
     link2: "",
     notes: "",
+    optionGroupLabel: "Ukuran",
+    subOptionGroupLabel: "Warna",
     options: [],
   });
 
@@ -942,10 +960,16 @@ export default function ProductCatalogPage() {
     // Generate standard SKU with format ABC-123 (3 huruf kapital - 3 angka)
     const existingCatalogSkus = products.flatMap((p) => [
       p.sku,
-      ...(Array.isArray(p.options) ? p.options.map((o: any) => o.sku) : []),
+      ...(Array.isArray(p.options)
+        ? p.options.flatMap((o: any) => [
+            o.sku,
+            ...(Array.isArray(o.subOptions) ? o.subOptions.map((s: any) => s.sku) : []),
+          ])
+        : []),
     ]);
     const newSku = generateUniqueProductSku(existingCatalogSkus);
 
+    setActiveSubOptionIndex(0);
     setFormData({
       name: "",
       sku: newSku,
@@ -956,6 +980,8 @@ export default function ProductCatalogPage() {
       link1: "",
       link2: "",
       notes: "",
+      optionGroupLabel: "Ukuran",
+      subOptionGroupLabel: "Warna",
       options: [createDefaultOption("opt-1", "Opsi 1", newSku)],
     });
     setIsModalOpen(true);
@@ -965,6 +991,7 @@ export default function ProductCatalogPage() {
   const openEditModal = (product: Product) => {
     setEditingProduct(product);
     setActiveOptionIndex(0);
+    setActiveSubOptionIndex(0);
     setShowAdvancedParams(false);
     setShowManualUrlInput(false);
 
@@ -1067,6 +1094,15 @@ export default function ProductCatalogPage() {
         taxRate: opt.taxRate || product.taxRate || 0,
         marginPercent: opt.marginPercent ?? product.marginPercent ?? 60,
         manualPrice: opt.manualPrice ?? product.manualPrice ?? null,
+        optionGroupLabel: opt.optionGroupLabel || "Ukuran",
+        subOptionGroupLabel: opt.subOptionGroupLabel || "Warna",
+        subOptions: Array.isArray(opt.subOptions)
+          ? opt.subOptions.map((s: any, sIdx: number) => ({
+              ...s,
+              id: s?.id || `subopt-${Date.now()}-${idx}-${sIdx}`,
+              name: s?.name || `Sub-Opsi ${sIdx + 1}`,
+            }))
+          : [],
       }));
     } else {
       const rawItems: ComponentItem[] =
@@ -1135,9 +1171,29 @@ export default function ProductCatalogPage() {
       notes: product.notes || "",
       link1: product.link1 || "",
       link2: product.link2 || "",
+      optionGroupLabel: resolvedOptions[0]?.optionGroupLabel || "Ukuran",
+      subOptionGroupLabel: resolvedOptions[0]?.subOptionGroupLabel || "Warna",
       options: resolvedOptions,
     });
     setIsModalOpen(true);
+  };
+
+  // Collect all used SKUs across catalog and current form (both Level 1 and Level 2)
+  const collectAllUsedSkus = (extraFormOptions: ProductOption[] = formData.options || []) => {
+    const catalogSkus = products.flatMap((p) => [
+      p.sku,
+      ...(Array.isArray(p.options)
+        ? p.options.flatMap((o: any) => [
+            o.sku,
+            ...(Array.isArray(o.subOptions) ? o.subOptions.map((s: any) => s.sku) : []),
+          ])
+        : []),
+    ]);
+    const formSkus = extraFormOptions.flatMap((o) => [
+      o.sku,
+      ...(Array.isArray(o.subOptions) ? o.subOptions.map((s) => s.sku) : []),
+    ]);
+    return [...catalogSkus, ...formSkus];
   };
 
   // Add Option to Form
@@ -1145,14 +1201,7 @@ export default function ProductCatalogPage() {
     const list = formData.options || [];
     const currentOpt = list[activeOptionIndex] || list[0];
     const nextNum = list.length + 1;
-
-    // Collect all existing SKUs to avoid collision
-    const existingCatalogSkus = products.flatMap((p) => [
-      p.sku,
-      ...(Array.isArray(p.options) ? p.options.map((o: any) => o.sku) : []),
-    ]);
-    const formOptionSkus = list.map((o) => o.sku);
-    const allExisting = [...existingCatalogSkus, ...formOptionSkus];
+    const allExisting = collectAllUsedSkus(list);
 
     const baseSku = currentOpt?.sku || formData.sku || "";
     const newSku = baseSku
@@ -1168,6 +1217,9 @@ export default function ProductCatalogPage() {
       id: `opt-${Date.now()}`,
       name: `Opsi ${nextNum}`,
       sku: newSku,
+      optionGroupLabel: formData.optionGroupLabel || "Ukuran",
+      subOptionGroupLabel: formData.subOptionGroupLabel || "Warna",
+      subOptions: [],
       pricingMode: currentOpt?.pricingMode || "total_modal",
       items:
         clonedItems.length > 0
@@ -1199,6 +1251,7 @@ export default function ProductCatalogPage() {
       options: [...prev.options, newOption],
     }));
     setActiveOptionIndex(list.length);
+    setActiveSubOptionIndex(0);
   };
 
   // Remove Option from Form
@@ -1209,6 +1262,114 @@ export default function ProductCatalogPage() {
       options: prev.options.filter((_, idx) => idx !== index),
     }));
     setActiveOptionIndex(0);
+    setActiveSubOptionIndex(0);
+  };
+
+  // Level-2 Sub-Option CRUD Helpers (e.g. Warna inside Ukuran)
+  const handleAddSubOption = (preset?: {
+    name?: string;
+    selectedMaterialId?: string | null;
+    customColor?: string | null;
+    customColorHex?: string | null;
+  }) => {
+    setFormData((prev) => {
+      const nextOptions = [...prev.options];
+      const opt = nextOptions[activeOptionIndex];
+      if (!opt) return prev;
+
+      const existingSubs = opt.subOptions || [];
+      const nextNum = existingSubs.length + 1;
+      const allSkus = collectAllUsedSkus(nextOptions);
+      const baseSku = opt.sku || prev.sku || "";
+      const subSku = baseSku
+        ? generateNextProductOptionSku(baseSku, nextNum, allSkus)
+        : generateUniqueProductSku(allSkus);
+
+      const first3D = opt.items?.find((it) => it.partType !== "non_3d");
+      const newSub: ProductSubOption = {
+        id: `sub-${Date.now()}-${nextNum}`,
+        name: preset?.name || `${prev.subOptionGroupLabel || "Warna"} ${nextNum}`,
+        sku: subSku,
+        printMode: first3D?.printMode || "single_color",
+        selectedMaterialId:
+          preset?.selectedMaterialId !== undefined
+            ? preset.selectedMaterialId
+            : first3D?.selectedMaterialId ?? null,
+        customColor:
+          preset?.customColor !== undefined ? preset.customColor : first3D?.customColor ?? null,
+        customColorHex:
+          preset?.customColorHex !== undefined
+            ? preset.customColorHex
+            : first3D?.customColorHex ?? null,
+        customPricePerGram: first3D?.customPricePerGram ?? null,
+        manualPrice: null,
+      };
+
+      const nextSubs = [...existingSubs, newSub];
+      nextOptions[activeOptionIndex] = { ...opt, subOptions: nextSubs };
+      setActiveSubOptionIndex(nextSubs.length - 1);
+      return { ...prev, options: nextOptions };
+    });
+  };
+
+  const handleUpdateSubOption = (subIdx: number, patch: Partial<ProductSubOption>) => {
+    setFormData((prev) => {
+      const nextOptions = [...prev.options];
+      const opt = nextOptions[activeOptionIndex];
+      if (!opt) return prev;
+      const nextSubs = (opt.subOptions || []).map((s, idx) =>
+        idx === subIdx ? { ...s, ...patch } : s
+      );
+      nextOptions[activeOptionIndex] = { ...opt, subOptions: nextSubs };
+      return { ...prev, options: nextOptions };
+    });
+  };
+
+  const handleRemoveSubOption = (subIdx: number) => {
+    setFormData((prev) => {
+      const nextOptions = [...prev.options];
+      const opt = nextOptions[activeOptionIndex];
+      if (!opt) return prev;
+      const nextSubs = (opt.subOptions || []).filter((_, idx) => idx !== subIdx);
+      nextOptions[activeOptionIndex] = { ...opt, subOptions: nextSubs };
+      setActiveSubOptionIndex(Math.max(0, Math.min(subIdx, nextSubs.length - 1)));
+      return { ...prev, options: nextOptions };
+    });
+  };
+
+  const handleCopySubOptionsToAllParents = () => {
+    setFormData((prev) => {
+      const sourceOpt = prev.options[activeOptionIndex];
+      const sourceSubs = sourceOpt?.subOptions || [];
+      if (!sourceOpt || sourceSubs.length === 0) return prev;
+
+      const workingOptions = [...prev.options];
+      const allSkus = collectAllUsedSkus(workingOptions);
+
+      const updatedOptions = workingOptions.map((opt, oIdx) => {
+        if (oIdx === activeOptionIndex) return opt;
+        const baseSku = opt.sku || prev.sku || "";
+        const clonedSubs = sourceSubs.map((sub, sIdx) => {
+          const newSku = baseSku
+            ? generateNextProductOptionSku(baseSku, sIdx + 1, allSkus)
+            : generateUniqueProductSku(allSkus);
+          allSkus.push(newSku);
+          return {
+            ...JSON.parse(JSON.stringify(sub)),
+            id: `sub-${Date.now()}-${oIdx}-${sIdx}`,
+            sku: newSku,
+          };
+        });
+        return { ...opt, subOptions: clonedSubs };
+      });
+
+      return { ...prev, options: updatedOptions };
+    });
+    showToast(
+      `Daftar ${formData.subOptionGroupLabel || "Sub-Opsi"} berhasil disalin ke semua ${
+        formData.optionGroupLabel || "Opsi Induk"
+      }!`
+    );
   };
 
   // Update Item in Active Option
@@ -1595,8 +1756,12 @@ export default function ProductCatalogPage() {
           return {
             id: it.id || `item-${Date.now()}-${itemIdx}`,
             name: it.name || (isNon3D ? `Part Tambahan ${itemIdx + 1}` : `Part ${itemIdx + 1}`),
-            partType: isNon3D ? "non_3d" : "3d_print",
-            printMode: isNon3D ? "single_color" : it.printMode === "multicolor" ? "multicolor" : "single_color",
+            partType: (isNon3D ? "non_3d" : "3d_print") as "3d_print" | "non_3d",
+            printMode: (isNon3D
+              ? "single_color"
+              : it.printMode === "multicolor"
+              ? "multicolor"
+              : "single_color") as "single_color" | "multicolor",
             subParts: cleanSubParts,
             filamentSlots: cleanSlots,
             selectedAssetId: isNon3D ? it.selectedAssetId || null : null,
@@ -1623,10 +1788,16 @@ export default function ProductCatalogPage() {
           };
         });
 
-        return {
+        const baseOpt = {
           id: opt.id || `opt-${idx + 1}`,
           name: (opt.name || `Opsi ${idx + 1}`).trim(),
           sku: opt.sku?.trim() || null,
+          optionGroupLabel: (formData.optionGroupLabel || opt.optionGroupLabel || "Ukuran").trim(),
+          subOptionGroupLabel: (
+            formData.subOptionGroupLabel ||
+            opt.subOptionGroupLabel ||
+            "Warna"
+          ).trim(),
           pricingMode: opt.pricingMode || "total_modal",
           items: processedItems,
           electricityCostPerKwh: costs?.electricityPriceKwh,
@@ -1658,9 +1829,48 @@ export default function ProductCatalogPage() {
           profit: Number(costs?.profit) || 0,
           netRevenue: Number(costs?.netRevenue) || 0,
         };
+
+        const processedSubOptions: ProductSubOption[] = Array.isArray(opt.subOptions)
+          ? opt.subOptions.map((sub, subIdx) => {
+              const effOpt = resolveEffectiveOption(baseOpt, sub);
+              const subCosts = calculateOptionCosts(effOpt);
+              return {
+                ...sub,
+                id: sub.id || `sub-${idx + 1}-${subIdx + 1}`,
+                name: (sub.name || `Sub ${subIdx + 1}`).trim(),
+                sku: sub.sku?.trim() || null,
+                manualPrice: Number(sub.manualPrice) > 0 ? Number(sub.manualPrice) : null,
+                modelWeight: Number(subCosts?.totalWeight ?? optWeight),
+                printingTime: Number(subCosts?.totalTime ?? optTime),
+                qtyPart: Number(subCosts?.totalQty ?? optQty),
+                materialCost: Number(subCosts?.materialCost) || 0,
+                materialRetailCost: Number(subCosts?.materialRetailCost) || 0,
+                printServiceCost: Number(subCosts?.printServiceCost) || 0,
+                retailSubtotal: Number(subCosts?.retailSubtotal) || 0,
+                otherPartsCost: Number(subCosts?.otherPartsCost) || 0,
+                totalHardwareCost: Number(subCosts?.totalHardwareCost) || 0,
+                energyCost: Number(subCosts?.energyCost) || 0,
+                wearCost: Number(subCosts?.wearCost) || 0,
+                laborCost: Number(subCosts?.laborCost) || 0,
+                failureCost: Number(subCosts?.failureCost) || 0,
+                baseCost: Number(subCosts?.baseCost) || 0,
+                finalPrice: Number(subCosts?.actualPrice) || 0,
+                suggestedPrice: Number(subCosts?.suggestedPrice) || 0,
+                profit: Number(subCosts?.profit) || 0,
+                netRevenue: Number(subCosts?.netRevenue) || 0,
+                taxAmount: Number(subCosts?.taxAmount) || 0,
+              };
+            })
+          : [];
+
+        return {
+          ...baseOpt,
+          subOptions: processedSubOptions,
+        };
       });
 
-      const defaultOpt = processedOptions[0];
+      const firstLeaf = flattenProductVariantLeaves(processedOptions)[0]?.effectiveOption;
+      const defaultOpt = firstLeaf || processedOptions[0];
       const catToSave = formData.category.trim() || "General";
       addCustomCategory(catToSave);
 
@@ -1750,23 +1960,46 @@ export default function ProductCatalogPage() {
     setTimeout(() => setCopiedDescription(false), 2000);
   };
 
-  // Helper to build order URL with complete product & option costs (including non-3D parts)
-  const buildOrderUrl = (product: Product, opt?: ProductOption | null, optIdx = 0) => {
-    const sku = opt?.sku || product.sku || "";
-    const weight = opt?.modelWeight || product.modelWeight || 125;
-    const time = opt?.printingTime || product.printingTime || 4.5;
+  // Helper to build order URL with complete product & option costs (including 2-level Sub-Option & non-3D parts)
+  const buildOrderUrl = (
+    product: Product,
+    opt?: ProductOption | null,
+    optIdx = 0,
+    subOpt?: ProductSubOption | null
+  ) => {
+    const resolvedSub = subOpt ?? (opt?.subOptions && opt.subOptions.length > 0 ? opt.subOptions[0] : null);
+    const effectiveOpt = opt ? resolveEffectiveOption(opt, resolvedSub) : undefined;
+    const sku = resolvedSub?.sku || opt?.sku || product.sku || "";
+    const weight =
+      resolvedSub?.modelWeight ||
+      effectiveOpt?.modelWeight ||
+      opt?.modelWeight ||
+      product.modelWeight ||
+      125;
+    const time =
+      resolvedSub?.printingTime ||
+      effectiveOpt?.printingTime ||
+      opt?.printingTime ||
+      product.printingTime ||
+      4.5;
     const price =
+      resolvedSub?.finalPrice ||
+      resolvedSub?.manualPrice ||
       opt?.finalPrice ||
       opt?.manualPrice ||
       product.finalPrice ||
       product.manualPrice ||
       0;
-    const qtyPart = opt?.qtyPart || product.qtyPart || 1;
+    const qtyPart = resolvedSub?.qtyPart || opt?.qtyPart || product.qtyPart || 1;
     const infill = product.infill || "15%";
     const layerHeight = product.layerHeight || "0.20";
     const imageUrl = product.imageUrl || "";
-    const packCost = Number(opt?.packagingCost ?? product.packagingCost ?? 0) || 0;
-    const itemsList = Array.isArray(opt?.items) ? opt!.items : Array.isArray(product.items) ? product.items : [];
+    const packCost = Number(effectiveOpt?.packagingCost ?? opt?.packagingCost ?? product.packagingCost ?? 0) || 0;
+    const itemsList = Array.isArray(effectiveOpt?.items)
+      ? effectiveOpt!.items
+      : Array.isArray(product.items)
+      ? product.items
+      : [];
     const non3dSum = itemsList.reduce((acc, it) => {
       if (it.partType === "non_3d") {
         return acc + (Math.max(0, Number(it.unitPrice || 0)) * Math.max(1, Number(it.qtyPart || 1)));
@@ -1774,20 +2007,27 @@ export default function ProductCatalogPage() {
       return acc;
     }, 0);
     const totalHdwCost =
-      opt?.totalHardwareCost !== undefined && opt?.totalHardwareCost !== null
+      resolvedSub?.totalHardwareCost !== undefined && resolvedSub?.totalHardwareCost !== null
+        ? Number(resolvedSub.totalHardwareCost) || 0
+        : opt?.totalHardwareCost !== undefined && opt?.totalHardwareCost !== null
         ? Number(opt.totalHardwareCost) || 0
-        : (Number(opt?.hardwareCost) || 0) + (Number(opt?.otherPartsCost) || non3dSum);
+        : (Number(effectiveOpt?.hardwareCost) || 0) + (Number(opt?.otherPartsCost) || non3dSum);
 
-    const optName =
+    const baseOptLabel =
       opt?.name && opt.name !== "Default" && opt.name !== "Opsi 1"
-        ? `${product.name} (${opt.name})`
+        ? opt.name
         : opt && Array.isArray(product.options) && product.options.length > 1
-        ? `${product.name} (${opt.name || `Opsi ${optIdx + 1}`})`
-        : product.name;
+        ? opt.name || `Opsi ${optIdx + 1}`
+        : "";
+
+    const variantDisplay = [baseOptLabel, resolvedSub?.name].filter(Boolean).join(" - ");
+    const optName = variantDisplay ? `${product.name} (${variantDisplay})` : product.name;
 
     return `/orders?openNew=true&productId=${encodeURIComponent(
       product.id
-    )}&optionId=${encodeURIComponent(opt?.id || "")}&modelName=${encodeURIComponent(
+    )}&optionId=${encodeURIComponent(opt?.id || "")}&subOptionId=${encodeURIComponent(
+      resolvedSub?.id || ""
+    )}&modelName=${encodeURIComponent(
       optName
     )}&sku=${encodeURIComponent(
       sku !== "-" ? sku : ""
@@ -1929,14 +2169,28 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
               const hasMultipleItems =
                 Array.isArray(product.items) && product.items.length > 1;
               const isExpanded = expandedProductItems === product.id;
+              const variantLeaves = flattenProductVariantLeaves(product.options);
+              const hasAnySubOptions = Boolean(
+                Array.isArray(product.options) &&
+                  product.options.some((o) => Array.isArray(o.subOptions) && o.subOptions.length > 0)
+              );
               const hasMultipleOptions =
-                Array.isArray(product.options) && product.options.length > 1;
+                (Array.isArray(product.options) && product.options.length > 1) ||
+                variantLeaves.length > 1;
 
-              const optionPrices = hasMultipleOptions
-                ? product.options!
-                    .map((o) => Number(o.finalPrice || 0))
-                    .filter((p) => p > 0)
-                : [];
+              const optionPrices =
+                variantLeaves.length > 1
+                  ? variantLeaves
+                      .map((lv) =>
+                        Number(
+                          lv.subOption?.finalPrice ||
+                            lv.parentOption.finalPrice ||
+                            lv.effectiveOption.manualPrice ||
+                            0
+                        )
+                      )
+                      .filter((p) => p > 0)
+                  : [];
               const minPrice =
                 optionPrices.length > 0 ? Math.min(...optionPrices) : product.finalPrice;
               const maxPrice =
@@ -1949,6 +2203,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                   onClick={() => {
                     setSelectedProductDetail(product);
                     setDetailActiveOptionIndex(0);
+                    setDetailActiveSubOptionIndex(0);
                   }}
                   className="bg-slate-900/80 rounded-2xl p-4 sm:p-5 border border-slate-800 shadow-xl group hover:border-rose-500/40 transition-all cursor-pointer relative overflow-hidden"
                 >
@@ -2072,7 +2327,11 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                         {hasMultipleOptions && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 border border-rose-500/30 text-rose-300 font-mono">
                             <Layers className="w-3 h-3" />
-                            {product.options!.length} Opsi
+                            {hasAnySubOptions
+                              ? `${product.options?.length || 1} ${
+                                  product.options?.[0]?.optionGroupLabel || "Opsi"
+                                } • ${variantLeaves.length} Varian`
+                              : `${product.options!.length} Opsi`}
                           </span>
                         )}
 
@@ -2258,6 +2517,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                             onClick={() => {
                               setSelectedProductDetail(product);
                               setDetailActiveOptionIndex(0);
+                              setDetailActiveSubOptionIndex(0);
                             }}
                             className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white text-xs font-bold transition-all flex items-center gap-1.5 border border-slate-700/80 shadow-sm"
                             title="Buka Detail & Spesifikasi Produk"
@@ -2280,10 +2540,19 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              if (product.options && product.options.length > 1) {
+                              if (hasMultipleOptions) {
+                                setOrderModalParentIndex(0);
+                                setOrderModalSubIndex(0);
                                 setOrderOptionModalProduct(product);
                               } else {
-                                router.push(buildOrderUrl(product, product.options?.[0], 0));
+                                router.push(
+                                  buildOrderUrl(
+                                    product,
+                                    product.options?.[0],
+                                    0,
+                                    product.options?.[0]?.subOptions?.[0]
+                                  )
+                                );
                               }
                             }}
                             className="bg-rose-600/25 hover:bg-rose-600/40 text-rose-300 hover:text-rose-200 border border-rose-500/30 px-3 py-1.5 rounded-xl transition-all active:scale-95 flex items-center gap-1.5 text-xs font-bold shadow-sm"
@@ -2452,8 +2721,19 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
             ? selectedProductDetail.options
             : [fallbackOption];
 
-        const activeDetailOption: ProductOption =
+        const rawActiveOption: ProductOption =
           detailOptions[detailActiveOptionIndex] ?? detailOptions[0] ?? fallbackOption;
+        const detailSubOptions: ProductSubOption[] = Array.isArray(rawActiveOption.subOptions)
+          ? rawActiveOption.subOptions
+          : [];
+        const activeDetailSubOption: ProductSubOption | null =
+          detailSubOptions.length > 0
+            ? detailSubOptions[detailActiveSubOptionIndex] ?? detailSubOptions[0] ?? null
+            : null;
+        const activeDetailOption: ProductOption = resolveEffectiveOption(
+          rawActiveOption,
+          activeDetailSubOption
+        );
         const detailItems =
           Array.isArray(activeDetailOption.items) && activeDetailOption.items.length > 0
             ? activeDetailOption.items
@@ -2517,23 +2797,75 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                 </button>
               </div>
 
-              {/* Option Tabs */}
-              {detailOptions.length > 1 && (
-                <div className="flex gap-2 overflow-x-auto pb-1 border-b border-slate-800">
-                  {detailOptions.map((opt, oIdx) => (
-                    <button
-                      key={opt.id || oIdx}
-                      type="button"
-                      onClick={() => setDetailActiveOptionIndex(oIdx)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                        detailActiveOptionIndex === oIdx
-                          ? "bg-rose-600 text-white shadow-sm"
-                          : "bg-slate-950 text-slate-400 border border-slate-800 hover:text-white"
-                      }`}
-                    >
-                      {opt.name || `Opsi ${oIdx + 1}`}
-                    </button>
-                  ))}
+              {/* 2-Level Option Selector (Tingkat 1 + Tingkat 2) */}
+              {(detailOptions.length > 1 || detailSubOptions.length > 0) && (
+                <div className="space-y-2.5 pb-3 border-b border-slate-800">
+                  {detailOptions.length > 1 && (
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                        Pilih {rawActiveOption.optionGroupLabel || "Opsi"}:
+                      </span>
+                      <div className="flex gap-2 overflow-x-auto pb-0.5">
+                        {detailOptions.map((opt, oIdx) => (
+                          <button
+                            key={opt.id || oIdx}
+                            type="button"
+                            onClick={() => {
+                              setDetailActiveOptionIndex(oIdx);
+                              setDetailActiveSubOptionIndex(0);
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                              detailActiveOptionIndex === oIdx
+                                ? "bg-rose-600 text-white shadow-sm"
+                                : "bg-slate-950 text-slate-400 border border-slate-800 hover:text-white"
+                            }`}
+                          >
+                            {opt.name || `Opsi ${oIdx + 1}`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {detailSubOptions.length > 0 && (
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-bold uppercase text-purple-300 block">
+                        Pilih {rawActiveOption.subOptionGroupLabel || "Sub-Opsi"}:
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {detailSubOptions.map((sub, sIdx) => {
+                          const preview = getSubOptionColorPreview(
+                            sub,
+                            materials,
+                            rawActiveOption.items?.find((it) => it.partType !== "non_3d")
+                          );
+                          return (
+                            <button
+                              key={sub.id || sIdx}
+                              type="button"
+                              onClick={() => setDetailActiveSubOptionIndex(sIdx)}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                                detailActiveSubOptionIndex === sIdx
+                                  ? "bg-purple-600/25 border-purple-400 text-white shadow-sm"
+                                  : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
+                              }`}
+                            >
+                              <span className="flex items-center -space-x-1">
+                                {preview.dots.slice(0, 3).map((hex, dIdx) => (
+                                  <span
+                                    key={dIdx}
+                                    className="w-2.5 h-2.5 rounded-full border border-slate-900 inline-block"
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                ))}
+                              </span>
+                              <span>{sub.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2926,7 +3258,12 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                   </button>
 
                   <Link
-                    href={buildOrderUrl(selectedProductDetail, activeDetailOption, detailActiveOptionIndex)}
+                    href={buildOrderUrl(
+                      selectedProductDetail,
+                      rawActiveOption,
+                      detailActiveOptionIndex,
+                      activeDetailSubOption
+                    )}
                     className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-lg shadow-rose-600/30 transition-all flex items-center gap-1.5"
                   >
                     <ShoppingCart className="w-3.5 h-3.5" />
@@ -2940,107 +3277,281 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
       })()}
 
       {/* ==================================================================== */}
-      {/* SELECT PRODUCT OPTION / VARIANT TO ORDER MODAL                       */}
+      {/* SELECT PRODUCT OPTION / VARIANT TO ORDER MODAL (SUPPORTS 2 LEVELS)  */}
       {/* ==================================================================== */}
-      {orderOptionModalProduct && (
-        <div className="fixed inset-0 z-[220] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div
-            className="bg-slate-900 border border-slate-800 w-full max-w-lg rounded-3xl p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-200 text-slate-100"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-rose-600/20 text-rose-400 border border-rose-500/30 flex items-center justify-center">
-                  <ShoppingCart className="w-5 h-5" />
+      {orderOptionModalProduct && (() => {
+        const opts = orderOptionModalProduct.options || [];
+        const safeParentIdx =
+          orderModalParentIndex >= 0 && orderModalParentIndex < opts.length
+            ? orderModalParentIndex
+            : 0;
+        const selectedParentOpt = opts[safeParentIdx];
+        const subOpts = Array.isArray(selectedParentOpt?.subOptions)
+          ? selectedParentOpt!.subOptions
+          : [];
+        const hasAnyNested = opts.some(
+          (o) => Array.isArray(o.subOptions) && o.subOptions.length > 0
+        );
+
+        const safeSubIdx =
+          orderModalSubIndex >= 0 && orderModalSubIndex < subOpts.length
+            ? orderModalSubIndex
+            : 0;
+        const selectedSubOpt = subOpts[safeSubIdx] || null;
+        const resolvedEffOpt = selectedParentOpt
+          ? resolveEffectiveOption(selectedParentOpt, selectedSubOpt)
+          : null;
+        const resolvedCosts = resolvedEffOpt ? calculateOptionCosts(resolvedEffOpt) : null;
+        const resolvedPrice =
+          selectedSubOpt?.finalPrice ||
+          resolvedCosts?.actualPrice ||
+          selectedParentOpt?.finalPrice ||
+          selectedParentOpt?.manualPrice ||
+          orderOptionModalProduct.finalPrice ||
+          orderOptionModalProduct.manualPrice ||
+          0;
+        const resolvedSku =
+          selectedSubOpt?.sku || selectedParentOpt?.sku || orderOptionModalProduct.sku || "-";
+        const resolvedWeight =
+          selectedSubOpt?.modelWeight ||
+          resolvedCosts?.totalWeight ||
+          selectedParentOpt?.modelWeight ||
+          orderOptionModalProduct.modelWeight ||
+          125;
+        const resolvedTime =
+          selectedSubOpt?.printingTime ||
+          resolvedCosts?.totalTime ||
+          selectedParentOpt?.printingTime ||
+          orderOptionModalProduct.printingTime ||
+          4.5;
+
+        return (
+          <div className="fixed inset-0 z-[220] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+            <div
+              className="bg-slate-900 border border-slate-800 w-full max-w-lg rounded-3xl p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-200 text-slate-100"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-rose-600/20 text-rose-400 border border-rose-500/30 flex items-center justify-center">
+                    <ShoppingCart className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base text-white">
+                      Pilih Varian Produk untuk Pesanan
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Pilih opsi <strong className="text-rose-300">{orderOptionModalProduct.name}</strong>:
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-bold text-base text-white">
-                    Pilih Opsi / Varian Produk
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Pilih opsi <strong className="text-rose-300">{orderOptionModalProduct.name}</strong> untuk dicetak:
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setOrderOptionModalProduct(null)}
+                  className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setOrderOptionModalProduct(null)}
-                className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
 
-            <div className="max-h-[60vh] overflow-y-auto space-y-2.5 pr-1">
-              {orderOptionModalProduct.options?.map((opt, idx) => {
-                const optName = opt.name || `Opsi ${idx + 1}`;
-                const optSku = opt.sku || orderOptionModalProduct.sku || "-";
-                const optWeight = opt.modelWeight || orderOptionModalProduct.modelWeight || 125;
-                const optTime = opt.printingTime || orderOptionModalProduct.printingTime || 4.5;
-                const optPrice = Number(
-                  opt.finalPrice ||
-                  opt.manualPrice ||
-                  orderOptionModalProduct.finalPrice ||
-                  orderOptionModalProduct.manualPrice ||
-                  0
-                );
-                const optParts = opt.qtyPart || orderOptionModalProduct.qtyPart || 1;
-
-                return (
-                  <div
-                    key={opt.id || idx}
-                    onClick={() => {
-                      const url = buildOrderUrl(orderOptionModalProduct, opt, idx);
-                      setOrderOptionModalProduct(null);
-                      router.push(url);
-                    }}
-                    className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 hover:border-rose-500/60 hover:bg-slate-800/50 cursor-pointer transition-all active:scale-[0.99] group flex items-center justify-between gap-3 shadow-sm"
-                  >
-                    <div className="space-y-1.5 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <h4 className="font-bold text-sm text-white group-hover:text-rose-300 transition-colors">
-                          {optName}
-                        </h4>
-                        {optSku !== "-" && (
-                          <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/20">
-                            SKU: {optSku}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-3 text-xs text-slate-400 font-mono">
-                        <span>{optWeight}g</span>
-                        <span>&bull;</span>
-                        <span>{optTime} jam</span>
-                        <span>&bull;</span>
-                        <span>{optParts} pcs</span>
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-sm font-bold font-mono text-rose-400">
-                        {formatIDR(optPrice)}
-                      </div>
-                      <span className="text-[11px] text-rose-400/80 group-hover:text-rose-300 font-semibold flex items-center gap-1 justify-end mt-1">
-                        <span>Pilih &amp; Cetak</span>
-                        <span>&rarr;</span>
-                      </span>
+              {hasAnyNested ? (
+                <div className="space-y-4">
+                  {/* Step 1: Parent Level */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-bold uppercase text-slate-400 block">
+                      1. Pilih {selectedParentOpt?.optionGroupLabel || "Opsi Tingkat 1"}:
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {opts.map((opt, idx) => (
+                        <button
+                          key={opt.id || idx}
+                          type="button"
+                          onClick={() => {
+                            setOrderModalParentIndex(idx);
+                            setOrderModalSubIndex(0);
+                          }}
+                          className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all ${
+                            safeParentIdx === idx
+                              ? "bg-rose-600 text-white border-rose-500 shadow-sm"
+                              : "bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700"
+                          }`}
+                        >
+                          {opt.name || `Opsi ${idx + 1}`}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                );
-              })}
-            </div>
 
-            <div className="flex justify-end pt-2 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={() => setOrderOptionModalProduct(null)}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
-              >
-                Batal
-              </button>
+                  {/* Step 2: Sub-Option Level */}
+                  {subOpts.length > 0 && (
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-bold uppercase text-purple-300 block">
+                        2. Pilih {selectedParentOpt?.subOptionGroupLabel || "Sub-Opsi Tingkat 2"}:
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-1">
+                        {subOpts.map((sub, sIdx) => {
+                          const preview = getSubOptionColorPreview(
+                            sub,
+                            materials,
+                            selectedParentOpt?.items?.find((it) => it.partType !== "non_3d")
+                          );
+                          const subEff = selectedParentOpt
+                            ? resolveEffectiveOption(selectedParentOpt, sub)
+                            : null;
+                          const sc = subEff ? calculateOptionCosts(subEff) : null;
+                          const sp = Number(
+                            sub.finalPrice || sc?.actualPrice || resolvedPrice || 0
+                          );
+
+                          return (
+                            <button
+                              key={sub.id || sIdx}
+                              type="button"
+                              onClick={() => setOrderModalSubIndex(sIdx)}
+                              className={`p-2.5 rounded-xl border text-left flex items-center justify-between gap-2 transition-all ${
+                                safeSubIdx === sIdx
+                                  ? "bg-purple-600/20 border-purple-400 text-white"
+                                  : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700"
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="flex items-center -space-x-1 shrink-0">
+                                  {preview.dots.slice(0, 3).map((hex, dIdx) => (
+                                    <span
+                                      key={dIdx}
+                                      className="w-3 h-3 rounded-full border border-slate-900 inline-block"
+                                      style={{ backgroundColor: hex }}
+                                    />
+                                  ))}
+                                </span>
+                                <span className="text-xs font-bold truncate">{sub.name}</span>
+                              </div>
+                              <span className="text-[11px] font-mono font-bold text-rose-300 shrink-0">
+                                {formatIDR(sp)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Summary Card & Confirm */}
+                  <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
+                    <div className="space-y-0.5 text-xs">
+                      <div className="font-bold text-white">
+                        {[selectedParentOpt?.name, selectedSubOpt?.name].filter(Boolean).join(" - ")}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-400">
+                        SKU: {resolvedSku} • {resolvedWeight}g • {resolvedTime} jam
+                      </div>
+                    </div>
+                    <div className="text-base font-black font-mono text-rose-400">
+                      {formatIDR(Number(resolvedPrice))}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setOrderOptionModalProduct(null)}
+                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = buildOrderUrl(
+                          orderOptionModalProduct,
+                          selectedParentOpt,
+                          safeParentIdx,
+                          selectedSubOpt
+                        );
+                        setOrderOptionModalProduct(null);
+                        router.push(url);
+                      }}
+                      className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-lg shadow-rose-600/30 transition"
+                    >
+                      Pilih &amp; Cetak Pesanan &rarr;
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="max-h-[60vh] overflow-y-auto space-y-2.5 pr-1">
+                    {opts.map((opt, idx) => {
+                      const optName = opt.name || `Opsi ${idx + 1}`;
+                      const optSku = opt.sku || orderOptionModalProduct.sku || "-";
+                      const optWeight = opt.modelWeight || orderOptionModalProduct.modelWeight || 125;
+                      const optTime = opt.printingTime || orderOptionModalProduct.printingTime || 4.5;
+                      const optPrice = Number(
+                        opt.finalPrice ||
+                          opt.manualPrice ||
+                          orderOptionModalProduct.finalPrice ||
+                          orderOptionModalProduct.manualPrice ||
+                          0
+                      );
+                      const optParts = opt.qtyPart || orderOptionModalProduct.qtyPart || 1;
+
+                      return (
+                        <div
+                          key={opt.id || idx}
+                          onClick={() => {
+                            const url = buildOrderUrl(orderOptionModalProduct, opt, idx);
+                            setOrderOptionModalProduct(null);
+                            router.push(url);
+                          }}
+                          className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 hover:border-rose-500/60 hover:bg-slate-800/50 cursor-pointer transition-all active:scale-[0.99] group flex items-center justify-between gap-3 shadow-sm"
+                        >
+                          <div className="space-y-1.5 min-w-0">
+                            <div className="flex items-center gap-2">
+                              <h4 className="font-bold text-sm text-white group-hover:text-rose-300 transition-colors">
+                                {optName}
+                              </h4>
+                              {optSku !== "-" && (
+                                <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/20">
+                                  SKU: {optSku}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-3 text-xs text-slate-400 font-mono">
+                              <span>{optWeight}g</span>
+                              <span>&bull;</span>
+                              <span>{optTime} jam</span>
+                              <span>&bull;</span>
+                              <span>{optParts} pcs</span>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-sm font-bold font-mono text-rose-400">
+                              {formatIDR(optPrice)}
+                            </div>
+                            <span className="text-[11px] text-rose-400/80 group-hover:text-rose-300 font-semibold flex items-center gap-1 justify-end mt-1">
+                              <span>Pilih &amp; Cetak</span>
+                              <span>&rarr;</span>
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex justify-end pt-2 border-t border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setOrderOptionModalProduct(null)}
+                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ==================================================================== */}
       {/* ADD / EDIT PRODUCT MODAL                                             */}
@@ -3495,50 +4006,88 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                 />
               </div>
 
-              {/* Option Selector Tabs */}
-              <div className="pt-2 border-t border-slate-800">
-                <div className="flex items-center justify-between mb-2">
+              {/* Option Selector Tabs (Level 1 + Flexible Labels) */}
+              <div className="pt-2 border-t border-slate-800 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-rose-400 uppercase tracking-wider flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5" /> Varian / Opsi Produk
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>Varian / Opsi Tingkat 1 ({formData.optionGroupLabel || "Ukuran"})</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleAddOption}
-                    className="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-[11px] font-bold flex items-center gap-1"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Tambah Opsi</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1">
+                      <span className="text-[9px] text-slate-500 uppercase font-bold">Label Lv.1:</span>
+                      <input
+                        type="text"
+                        placeholder="Ukuran"
+                        value={formData.optionGroupLabel}
+                        onChange={(e) =>
+                          setFormData((prev) => ({ ...prev, optionGroupLabel: e.target.value }))
+                        }
+                        className="w-20 bg-transparent text-[11px] font-bold text-white focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1">
+                      <span className="text-[9px] text-slate-500 uppercase font-bold">Label Lv.2:</span>
+                      <input
+                        type="text"
+                        placeholder="Warna"
+                        value={formData.subOptionGroupLabel}
+                        onChange={(e) =>
+                          setFormData((prev) => ({ ...prev, subOptionGroupLabel: e.target.value }))
+                        }
+                        className="w-20 bg-transparent text-[11px] font-bold text-purple-300 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddOption}
+                      className="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-[11px] font-bold flex items-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Tambah {formData.optionGroupLabel || "Opsi"}</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex gap-2 overflow-x-auto pb-2">
-                  {formData.options.map((opt, oIdx) => (
-                    <div
-                      key={opt.id || oIdx}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${
-                        activeOptionIndex === oIdx
-                          ? "bg-rose-600/20 border-rose-500 text-white"
-                          : "bg-slate-950 border-slate-800 text-slate-400"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setActiveOptionIndex(oIdx)}
-                        className="truncate max-w-[120px]"
+                  {formData.options.map((opt, oIdx) => {
+                    const subCount = opt.subOptions?.length || 0;
+                    return (
+                      <div
+                        key={opt.id || oIdx}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${
+                          activeOptionIndex === oIdx
+                            ? "bg-rose-600/20 border-rose-500 text-white"
+                            : "bg-slate-950 border-slate-800 text-slate-400"
+                        }`}
                       >
-                        {opt.name || `Opsi ${oIdx + 1}`}
-                      </button>
-                      {formData.options.length > 1 && (
                         <button
                           type="button"
-                          onClick={() => handleRemoveOption(oIdx)}
-                          className="hover:text-rose-400 p-0.5 ml-1"
+                          onClick={() => {
+                            setActiveOptionIndex(oIdx);
+                            setActiveSubOptionIndex(0);
+                          }}
+                          className="truncate max-w-[160px] flex items-center gap-1.5"
                         >
-                          <X className="w-3 h-3" />
+                          <span>{opt.name || `Opsi ${oIdx + 1}`}</span>
+                          {subCount > 0 && (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 font-mono">
+                              {subCount} {formData.subOptionGroupLabel || "Sub"}
+                            </span>
+                          )}
                         </button>
-                      )}
-                    </div>
-                  ))}
+                        {formData.options.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveOption(oIdx)}
+                            className="hover:text-rose-400 p-0.5 ml-1"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -4616,6 +5165,651 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                       })}
                     </div>
                   </div>
+
+                  {/* OPSI TINGKAT 2: SUB-OPSI DI DALAM OPSI INDUK (misal: Warna di dalam Ukuran) */}
+                  {(() => {
+                    const subList = currentOption.subOptions || [];
+                    const safeSubIdx =
+                      activeSubOptionIndex >= 0 && activeSubOptionIndex < subList.length
+                        ? activeSubOptionIndex
+                        : 0;
+                    const activeSub = subList[safeSubIdx];
+                    const subLabel = formData.subOptionGroupLabel || "Warna";
+                    const parentLabel = formData.optionGroupLabel || "Ukuran";
+                    const print3dItems = (currentOption.items || []).filter(
+                      (it) => it.partType !== "non_3d"
+                    );
+
+                    const updateSubItemOverride = (
+                      itemId: string,
+                      isFirst3D: boolean,
+                      patch: Partial<SubOptionFilamentOverride>
+                    ) => {
+                      if (!activeSub) return;
+                      const prevMap = activeSub.itemFilamentOverrides || {};
+                      const curOv =
+                        prevMap[itemId] ||
+                        (isFirst3D
+                          ? {
+                              printMode: activeSub.printMode || "single_color",
+                              selectedMaterialId: activeSub.selectedMaterialId,
+                              customMaterialType: activeSub.customMaterialType,
+                              customPricePerGram: activeSub.customPricePerGram,
+                              customColor: activeSub.customColor,
+                              customColorHex: activeSub.customColorHex,
+                              filamentSlots: activeSub.filamentSlots,
+                            }
+                          : {});
+                      const mergedOv = { ...curOv, ...patch };
+                      const nextMap = { ...prevMap, [itemId]: mergedOv };
+                      const subPatch: Partial<ProductSubOption> = {
+                        itemFilamentOverrides: nextMap,
+                      };
+                      if (isFirst3D) {
+                        Object.assign(subPatch, mergedOv);
+                      }
+                      handleUpdateSubOption(safeSubIdx, subPatch);
+                    };
+
+                    const subEffectiveOpt = activeSub
+                      ? resolveEffectiveOption(currentOption, activeSub)
+                      : null;
+                    const subCosts = subEffectiveOpt ? calculateOptionCosts(subEffectiveOpt) : null;
+
+                    return (
+                      <div className="bg-slate-900/90 p-4 rounded-2xl border border-purple-500/30 space-y-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-bold text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
+                              <Sparkles className="w-3.5 h-3.5" />
+                              <span>
+                                Sub-Opsi Tingkat 2: {subLabel} untuk &quot;{currentOption.name}&quot; ({subList.length})
+                              </span>
+                            </span>
+                            <span className="text-[10px] text-slate-400 block mt-0.5">
+                              Sub-opsi mewarisi berat, durasi cetak, part non-3D, dan kemasan dari {parentLabel} di atas — cukup sesuaikan {subLabel.toLowerCase()}/spul, multicolor, SKU, atau override harga.
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {formData.options.length > 1 && subList.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={handleCopySubOptionsToAllParents}
+                                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[10px] font-bold transition-all cursor-pointer"
+                                title={`Salin daftar ${subLabel} ke semua ${parentLabel} lain`}
+                              >
+                                Salin ke Semua {parentLabel}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleAddSubOption()}
+                              className="px-2.5 py-1 rounded-lg bg-purple-600/20 hover:bg-purple-600/30 text-purple-200 border border-purple-500/40 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Tambah {subLabel}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {subList.length === 0 ? (
+                          <div className="p-3 rounded-xl bg-slate-950/60 border border-dashed border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] text-slate-500">
+                              Belum ada sub-opsi tingkat 2 di &quot;{currentOption.name}&quot;. Klik &quot;Tambah {subLabel}&quot; jika varian memiliki kombinasi bertingkat (misal: Ukuran → Warna).
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {[
+                                { name: "Hitam", hex: "#1e293b" },
+                                { name: "Putih", hex: "#f8fafc" },
+                                { name: "Merah", hex: "#ef4444" },
+                                { name: "Biru", hex: "#3b82f6" },
+                              ].map((preset) => (
+                                <button
+                                  key={preset.name}
+                                  type="button"
+                                  onClick={() =>
+                                    handleAddSubOption({
+                                      name: preset.name,
+                                      selectedMaterialId: null,
+                                      customColor: preset.name,
+                                      customColorHex: preset.hex,
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] text-slate-300 flex items-center gap-1 cursor-pointer"
+                                  title={`Tambah cepat ${subLabel}: ${preset.name}`}
+                                >
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border border-white/20"
+                                    style={{ backgroundColor: preset.hex }}
+                                  />
+                                  <span>+{preset.name}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            {/* Sub-Option Tabs */}
+                            <div className="flex flex-wrap gap-1.5">
+                              {subList.map((sub, sIdx) => {
+                                const preview = getSubOptionColorPreview(
+                                  sub,
+                                  materials,
+                                  print3dItems[0]
+                                );
+                                const effS = resolveEffectiveOption(currentOption, sub);
+                                const sc = calculateOptionCosts(effS);
+                                return (
+                                  <div
+                                    key={sub.id || sIdx}
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-all ${
+                                      safeSubIdx === sIdx
+                                        ? "bg-purple-600/25 border-purple-400 text-white"
+                                        : "bg-slate-950 border-slate-800 text-slate-400 hover:text-white"
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => setActiveSubOptionIndex(sIdx)}
+                                      className="inline-flex items-center gap-1.5 cursor-pointer"
+                                    >
+                                      <span className="flex items-center -space-x-1">
+                                        {preview.dots.slice(0, 3).map((hex, dIdx) => (
+                                          <span
+                                            key={dIdx}
+                                            className="w-2.5 h-2.5 rounded-full border border-slate-900 inline-block"
+                                            style={{ backgroundColor: hex }}
+                                          />
+                                        ))}
+                                      </span>
+                                      <span>{sub.name || `Sub ${sIdx + 1}`}</span>
+                                      {sc && (
+                                        <span className="text-[10px] font-mono text-purple-200/90">
+                                          • {formatIDR(sc.actualPrice)}
+                                        </span>
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveSubOption(sIdx)}
+                                      className="text-slate-500 hover:text-rose-400 ml-0.5 cursor-pointer"
+                                      title={`Hapus ${sub.name}`}
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            {/* Active Sub-Option Editor */}
+                            {activeSub && (
+                              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                  <div>
+                                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
+                                      Nama {subLabel}
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={activeSub.name}
+                                      placeholder={`Misal: Hitam / Silk Gold`}
+                                      onChange={(e) =>
+                                        handleUpdateSubOption(safeSubIdx, { name: e.target.value })
+                                      }
+                                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-purple-400"
+                                    />
+                                  </div>
+
+                                  <div>
+                                    <div className="flex items-center justify-between mb-1">
+                                      <label className="block text-[9px] font-bold text-slate-400 uppercase">
+                                        SKU Kombinasi
+                                      </label>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const allSkus = collectAllUsedSkus();
+                                          const genSku = generateNextProductOptionSku(
+                                            currentOption.sku || formData.sku || "",
+                                            safeSubIdx + 1,
+                                            allSkus
+                                          );
+                                          handleUpdateSubOption(safeSubIdx, { sku: genSku });
+                                        }}
+                                        className="text-[9px] text-purple-300 hover:text-purple-200 font-bold flex items-center gap-0.5 cursor-pointer"
+                                      >
+                                        <Dices className="w-2.5 h-2.5" />
+                                        <span>Acak</span>
+                                      </button>
+                                    </div>
+                                    <input
+                                      type="text"
+                                      value={activeSub.sku || ""}
+                                      onChange={(e) =>
+                                        handleUpdateSubOption(safeSubIdx, {
+                                          sku: e.target.value.toUpperCase(),
+                                        })
+                                      }
+                                      className="w-full px-2.5 py-1.5 text-xs font-mono uppercase rounded-lg bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-purple-400"
+                                    />
+                                  </div>
+
+                                  <div>
+                                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
+                                      Override Harga Jual (Opsional)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      placeholder={
+                                        subCosts
+                                          ? `Otomatis (${formatIDR(subCosts.suggestedPrice)})`
+                                          : "Otomatis"
+                                      }
+                                      value={activeSub.manualPrice ?? ""}
+                                      onChange={(e) =>
+                                        handleUpdateSubOption(safeSubIdx, {
+                                          manualPrice: parseNumInput(e.target.value),
+                                        })
+                                      }
+                                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg bg-slate-900 border border-slate-700 text-rose-300 focus:outline-none focus:border-purple-400"
+                                    />
+                                  </div>
+                                </div>
+
+                                {/* Filament & Warna per 3D Component */}
+                                {print3dItems.length > 0 && (
+                                  <div className="space-y-2 pt-2 border-t border-slate-800/80">
+                                    <span className="text-[10px] font-bold text-slate-300 uppercase block">
+                                      Pilihan Warna &amp; Filamen untuk &quot;{activeSub.name}&quot;
+                                    </span>
+                                    {print3dItems.map((pItem, pIdx) => {
+                                      const isFirst3D = pIdx === 0;
+                                      const curOv: SubOptionFilamentOverride =
+                                        activeSub.itemFilamentOverrides?.[pItem.id] ||
+                                        (isFirst3D
+                                          ? {
+                                              printMode:
+                                                activeSub.printMode || pItem.printMode || "single_color",
+                                              selectedMaterialId:
+                                                activeSub.selectedMaterialId !== undefined
+                                                  ? activeSub.selectedMaterialId
+                                                  : pItem.selectedMaterialId,
+                                              customMaterialType: activeSub.customMaterialType || "PLA",
+                                              customPricePerGram:
+                                                activeSub.customPricePerGram ??
+                                                pItem.customPricePerGram,
+                                              customColor:
+                                                activeSub.customColor ?? pItem.customColor,
+                                              customColorHex:
+                                                activeSub.customColorHex ?? pItem.customColorHex,
+                                              filamentSlots:
+                                                activeSub.filamentSlots || pItem.filamentSlots,
+                                            }
+                                          : {
+                                              printMode: pItem.printMode || "single_color",
+                                              selectedMaterialId: pItem.selectedMaterialId,
+                                              customPricePerGram: pItem.customPricePerGram,
+                                              customColor: pItem.customColor,
+                                              customColorHex: pItem.customColorHex,
+                                              filamentSlots: pItem.filamentSlots,
+                                            });
+                                      const ovMulticolor = curOv.printMode === "multicolor";
+                                      const parentW = compute3DPartFilamentSummary(
+                                        pItem,
+                                        materials
+                                      ).perSetWeight;
+
+                                      return (
+                                        <div
+                                          key={pItem.id}
+                                          className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2"
+                                        >
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <span className="text-[11px] font-bold text-white">
+                                              🖨️ {pItem.name} ({parentW}g)
+                                            </span>
+                                            <div className="inline-flex bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updateSubItemOverride(pItem.id, isFirst3D, {
+                                                    printMode: "single_color",
+                                                  })
+                                                }
+                                                className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                                  !ovMulticolor
+                                                    ? "bg-slate-800 text-white"
+                                                    : "text-slate-400"
+                                                }`}
+                                              >
+                                                1 Warna
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  const slots =
+                                                    curOv.filamentSlots &&
+                                                    curOv.filamentSlots.length > 0
+                                                      ? curOv.filamentSlots
+                                                      : pItem.filamentSlots &&
+                                                        pItem.filamentSlots.length > 0
+                                                      ? JSON.parse(
+                                                          JSON.stringify(pItem.filamentSlots)
+                                                        )
+                                                      : [
+                                                          {
+                                                            id: `s1-${Date.now()}`,
+                                                            selectedMaterialId:
+                                                              curOv.selectedMaterialId ||
+                                                              materials[0]?.id ||
+                                                              null,
+                                                            customMaterialType: "PLA",
+                                                            customColor:
+                                                              curOv.customColor || "Warna 1",
+                                                            customColorHex:
+                                                              curOv.customColorHex || "#1e293b",
+                                                            weight: Math.round(parentW * 0.6) || 15,
+                                                          },
+                                                          {
+                                                            id: `s2-${Date.now()}`,
+                                                            selectedMaterialId: null,
+                                                            customMaterialType: "PLA",
+                                                            customColor: "Warna 2",
+                                                            customColorHex: "#f8fafc",
+                                                            weight: Math.round(parentW * 0.4) || 10,
+                                                          },
+                                                        ];
+                                                  updateSubItemOverride(pItem.id, isFirst3D, {
+                                                    printMode: "multicolor",
+                                                    filamentSlots: slots,
+                                                  });
+                                                }}
+                                                className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                                  ovMulticolor
+                                                    ? "bg-purple-600 text-white"
+                                                    : "text-slate-400"
+                                                }`}
+                                              >
+                                                Multicolor
+                                              </button>
+                                            </div>
+                                          </div>
+
+                                          {!ovMulticolor ? (
+                                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                                              <div className="sm:col-span-5">
+                                                <select
+                                                  value={curOv.selectedMaterialId || ""}
+                                                  onChange={(e) => {
+                                                    const mid = e.target.value || null;
+                                                    const mat = materials.find((m) => m.id === mid);
+                                                    updateSubItemOverride(pItem.id, isFirst3D, {
+                                                      selectedMaterialId: mid,
+                                                      customColor: mat?.color || curOv.customColor,
+                                                      customColorHex:
+                                                        mat?.colorHex || curOv.customColorHex,
+                                                    });
+                                                  }}
+                                                  className="w-full px-2 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-700 text-white truncate"
+                                                >
+                                                  <option value="">Kustom Warna / Filamen</option>
+                                                  {materials.map((m) => (
+                                                    <option key={m.id} value={m.id}>
+                                                      {m.brand} {m.materialType} • {m.color} (@ Rp{" "}
+                                                      {Math.round(m.pricePerGram || 150)}/g)
+                                                    </option>
+                                                  ))}
+                                                </select>
+                                              </div>
+
+                                              {!curOv.selectedMaterialId && (
+                                                <>
+                                                  <div className="sm:col-span-4 flex items-center gap-1.5">
+                                                    <input
+                                                      type="color"
+                                                      value={curOv.customColorHex || "#64748b"}
+                                                      onChange={(e) =>
+                                                        updateSubItemOverride(pItem.id, isFirst3D, {
+                                                          customColorHex: e.target.value,
+                                                        })
+                                                      }
+                                                      className="w-6 h-6 rounded border-0 bg-transparent p-0 cursor-pointer shrink-0"
+                                                    />
+                                                    <input
+                                                      type="text"
+                                                      placeholder="Nama Warna"
+                                                      value={curOv.customColor || ""}
+                                                      onChange={(e) =>
+                                                        updateSubItemOverride(pItem.id, isFirst3D, {
+                                                          customColor: e.target.value,
+                                                        })
+                                                      }
+                                                      className="w-full px-2 py-1 text-xs rounded-lg bg-slate-950 border border-slate-700 text-white"
+                                                    />
+                                                  </div>
+                                                  <div className="sm:col-span-3">
+                                                    <input
+                                                      type="number"
+                                                      min="1"
+                                                      placeholder="Rp 150/g"
+                                                      value={curOv.customPricePerGram ?? ""}
+                                                      onChange={(e) =>
+                                                        updateSubItemOverride(pItem.id, isFirst3D, {
+                                                          customPricePerGram: parseNumInput(
+                                                            e.target.value
+                                                          ),
+                                                        })
+                                                      }
+                                                      className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-950 border border-amber-500/40 text-amber-300"
+                                                    />
+                                                  </div>
+                                                </>
+                                              )}
+                                            </div>
+                                          ) : (
+                                            <div className="space-y-1.5">
+                                              {(curOv.filamentSlots || []).map((sl, slIdx) => (
+                                                <div
+                                                  key={sl.id || slIdx}
+                                                  className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center"
+                                                >
+                                                  <div className="sm:col-span-5">
+                                                    <select
+                                                      value={sl.selectedMaterialId || ""}
+                                                      onChange={(e) => {
+                                                        const mid = e.target.value || null;
+                                                        const mat = materials.find(
+                                                          (m) => m.id === mid
+                                                        );
+                                                        const nextSlots = (
+                                                          curOv.filamentSlots || []
+                                                        ).map((x, xi) =>
+                                                          xi === slIdx
+                                                            ? {
+                                                                ...x,
+                                                                selectedMaterialId: mid,
+                                                                customMaterialType:
+                                                                  mat?.materialType ||
+                                                                  x.customMaterialType ||
+                                                                  "PLA",
+                                                                customColor:
+                                                                  mat?.color || x.customColor,
+                                                                customColorHex:
+                                                                  mat?.colorHex || x.customColorHex,
+                                                              }
+                                                            : x
+                                                        );
+                                                        updateSubItemOverride(pItem.id, isFirst3D, {
+                                                          filamentSlots: nextSlots,
+                                                        });
+                                                      }}
+                                                      className="w-full px-2 py-1 text-[11px] rounded-lg bg-slate-950 border border-slate-700 text-white"
+                                                    >
+                                                      <option value="">Kustom Filamen</option>
+                                                      {materials.map((m) => (
+                                                        <option key={m.id} value={m.id}>
+                                                          {m.brand} {m.materialType} • {m.color}
+                                                        </option>
+                                                      ))}
+                                                    </select>
+                                                  </div>
+                                                  {!sl.selectedMaterialId && (
+                                                    <div className="sm:col-span-4 flex items-center gap-1">
+                                                      <input
+                                                        type="color"
+                                                        value={sl.customColorHex || "#64748b"}
+                                                        onChange={(e) => {
+                                                          const nextSlots = (
+                                                            curOv.filamentSlots || []
+                                                          ).map((x, xi) =>
+                                                            xi === slIdx
+                                                              ? {
+                                                                  ...x,
+                                                                  customColorHex: e.target.value,
+                                                                }
+                                                              : x
+                                                          );
+                                                          updateSubItemOverride(
+                                                            pItem.id,
+                                                            isFirst3D,
+                                                            { filamentSlots: nextSlots }
+                                                          );
+                                                        }}
+                                                        className="w-5 h-5 rounded border-0 bg-transparent p-0 cursor-pointer shrink-0"
+                                                      />
+                                                      <input
+                                                        type="text"
+                                                        placeholder="Warna"
+                                                        value={sl.customColor || ""}
+                                                        onChange={(e) => {
+                                                          const nextSlots = (
+                                                            curOv.filamentSlots || []
+                                                          ).map((x, xi) =>
+                                                            xi === slIdx
+                                                              ? { ...x, customColor: e.target.value }
+                                                              : x
+                                                          );
+                                                          updateSubItemOverride(
+                                                            pItem.id,
+                                                            isFirst3D,
+                                                            { filamentSlots: nextSlots }
+                                                          );
+                                                        }}
+                                                        className="w-full px-1.5 py-1 text-[11px] rounded bg-slate-950 border border-slate-700 text-white"
+                                                      />
+                                                    </div>
+                                                  )}
+                                                  <div
+                                                    className={
+                                                      sl.selectedMaterialId
+                                                        ? "sm:col-span-6 flex items-center gap-1"
+                                                        : "sm:col-span-2"
+                                                    }
+                                                  >
+                                                    <input
+                                                      type="number"
+                                                      min="0"
+                                                      step="0.5"
+                                                      value={sl.weight ?? ""}
+                                                      onChange={(e) => {
+                                                        const nextSlots = (
+                                                          curOv.filamentSlots || []
+                                                        ).map((x, xi) =>
+                                                          xi === slIdx
+                                                            ? {
+                                                                ...x,
+                                                                weight:
+                                                                  parseNumInput(e.target.value) ?? 0,
+                                                              }
+                                                            : x
+                                                        );
+                                                        updateSubItemOverride(
+                                                          pItem.id,
+                                                          isFirst3D,
+                                                          { filamentSlots: nextSlots }
+                                                        );
+                                                      }}
+                                                      className="w-full px-1.5 py-1 text-[11px] font-mono rounded bg-slate-950 border border-slate-700 text-white"
+                                                      placeholder="gram"
+                                                    />
+                                                  </div>
+                                                  <div className="sm:col-span-1 flex justify-end">
+                                                    {(curOv.filamentSlots || []).length > 1 && (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                          const nextSlots = (
+                                                            curOv.filamentSlots || []
+                                                          ).filter((_, xi) => xi !== slIdx);
+                                                          updateSubItemOverride(
+                                                            pItem.id,
+                                                            isFirst3D,
+                                                            { filamentSlots: nextSlots }
+                                                          );
+                                                        }}
+                                                        className="text-slate-500 hover:text-rose-400 p-0.5"
+                                                      >
+                                                        <Trash2 className="w-3 h-3" />
+                                                      </button>
+                                                    )}
+                                                  </div>
+                                                </div>
+                                              ))}
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  const nextSlots: OrderFilamentSlot[] = [
+                                                    ...(curOv.filamentSlots || []),
+                                                    {
+                                                      id: `sl-${Date.now()}`,
+                                                      selectedMaterialId: null,
+                                                      customMaterialType: "PLA",
+                                                      customColor: `Warna ${
+                                                        (curOv.filamentSlots || []).length + 1
+                                                      }`,
+                                                      customColorHex: "#3b82f6",
+                                                      weight: 10,
+                                                    },
+                                                  ];
+                                                  updateSubItemOverride(pItem.id, isFirst3D, {
+                                                    filamentSlots: nextSlots,
+                                                  });
+                                                }}
+                                                className="text-[10px] font-bold text-purple-300 hover:text-purple-200 inline-flex items-center gap-1 cursor-pointer"
+                                              >
+                                                <Plus className="w-3 h-3" />
+                                                <span>Tambah Slot Warna</span>
+                                              </button>
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+
+                                {/* Live Sub-Option Financial Summary */}
+                                {subCosts && (
+                                  <div className="p-2 rounded-lg bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                                    <span className="text-slate-400">
+                                      Berat: <strong className="text-white">{subCosts.totalWeight}g</strong> • HPP:{" "}
+                                      <strong className="text-slate-200">{formatIDR(subCosts.totalBaseCost)}</strong>
+                                    </span>
+                                    <span className="text-emerald-400">
+                                      Laba: <strong>{formatIDR(subCosts.profit)}</strong> • Harga:{" "}
+                                      <strong className="text-rose-400">{formatIDR(subCosts.actualPrice)}</strong>
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Tarif Penjualan Jasa Cetak Retail (Marketplace & Direct) */}
                   <div className="bg-slate-900/90 p-4 rounded-2xl border border-rose-500/30 space-y-3">
