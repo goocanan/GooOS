@@ -1196,7 +1196,48 @@ export default function ProductCatalogPage() {
     return [...catalogSkus, ...formSkus];
   };
 
-  // Add Option to Form
+  const cloneSubOptionsForTarget = (
+    sourceSubs: ProductSubOption[],
+    sourceItems: ComponentItem[],
+    targetItems: ComponentItem[],
+    targetBaseSku: string,
+    usedSkus: string[],
+    idSeed: string
+  ): ProductSubOption[] => {
+    const source3d = sourceItems.filter((it) => it.partType !== "non_3d");
+    const target3d = targetItems.filter((it) => it.partType !== "non_3d");
+    const idMap = new Map<string, string>();
+    source3d.forEach((src, i) => {
+      const tgt = target3d[i];
+      if (src?.id && tgt?.id) idMap.set(src.id, tgt.id);
+    });
+
+    return sourceSubs.map((sub, sIdx) => {
+      const cloned: ProductSubOption = JSON.parse(JSON.stringify(sub));
+      const genSku = targetBaseSku
+        ? generateNextProductOptionSku(targetBaseSku, sIdx + 1, usedSkus)
+        : generateUniqueProductSku(usedSkus);
+      usedSkus.push(genSku);
+
+      let remappedOverrides = cloned.itemFilamentOverrides;
+      if (cloned.itemFilamentOverrides) {
+        remappedOverrides = {};
+        for (const [oldId, ov] of Object.entries(cloned.itemFilamentOverrides)) {
+          const mappedId = idMap.get(oldId) || oldId;
+          remappedOverrides[mappedId] = ov;
+        }
+      }
+
+      return {
+        ...cloned,
+        id: `sub-${idSeed}-${sIdx + 1}`,
+        sku: genSku,
+        itemFilamentOverrides: remappedOverrides,
+      };
+    });
+  };
+
+  // Add Option to Form (auto-copies Level-2 Sub-Options from Option 1 / current option)
   const handleAddOption = () => {
     const list = formData.options || [];
     const currentOpt = list[activeOptionIndex] || list[0];
@@ -1207,24 +1248,41 @@ export default function ProductCatalogPage() {
     const newSku = baseSku
       ? generateNextProductOptionSku(baseSku, nextNum, allExisting)
       : generateUniqueProductSku(allExisting);
+    const usedSkus = [...allExisting, newSku];
 
+    const seed = `${Date.now()}`;
     const clonedItems = (currentOpt?.items || []).map((it, idx) => ({
-      ...it,
-      id: `item-${Date.now()}-${idx + 1}`,
+      ...JSON.parse(JSON.stringify(it)),
+      id: `item-${seed}-${idx + 1}`,
     }));
+    const finalItems =
+      clonedItems.length > 0
+        ? clonedItems
+        : [createDefaultItem(`item-${seed}-1`, "Item 1")];
+
+    const subSourceOpt =
+      currentOpt?.subOptions && currentOpt.subOptions.length > 0 ? currentOpt : list[0];
+    const clonedSubOptions =
+      subSourceOpt?.subOptions && subSourceOpt.subOptions.length > 0
+        ? cloneSubOptionsForTarget(
+            subSourceOpt.subOptions,
+            subSourceOpt.items || [],
+            finalItems,
+            newSku,
+            usedSkus,
+            `${seed}-opt${nextNum}`
+          )
+        : [];
 
     const newOption: ProductOption = {
-      id: `opt-${Date.now()}`,
+      id: `opt-${seed}`,
       name: `Opsi ${nextNum}`,
       sku: newSku,
       optionGroupLabel: formData.optionGroupLabel || "Ukuran",
       subOptionGroupLabel: formData.subOptionGroupLabel || "Warna",
-      subOptions: [],
+      subOptions: clonedSubOptions,
       pricingMode: currentOpt?.pricingMode || "total_modal",
-      items:
-        clonedItems.length > 0
-          ? clonedItems
-          : [createDefaultItem(`item-${Date.now()}-1`, "Item 1")],
+      items: finalItems,
       electricityCostPerKwh: currentOpt?.electricityCostPerKwh ?? settings.electricityCostPerKwh ?? 1500,
       printerPowerWatt: currentOpt?.printerPowerWatt ?? settings.printerPowerWatt ?? 150,
       wearCostPerHour: currentOpt?.wearCostPerHour ?? settings.wearCostPerHour ?? 500,
@@ -1345,21 +1403,19 @@ export default function ProductCatalogPage() {
 
       const workingOptions = [...prev.options];
       const allSkus = collectAllUsedSkus(workingOptions);
+      const seed = `${Date.now()}`;
 
       const updatedOptions = workingOptions.map((opt, oIdx) => {
         if (oIdx === activeOptionIndex) return opt;
         const baseSku = opt.sku || prev.sku || "";
-        const clonedSubs = sourceSubs.map((sub, sIdx) => {
-          const newSku = baseSku
-            ? generateNextProductOptionSku(baseSku, sIdx + 1, allSkus)
-            : generateUniqueProductSku(allSkus);
-          allSkus.push(newSku);
-          return {
-            ...JSON.parse(JSON.stringify(sub)),
-            id: `sub-${Date.now()}-${oIdx}-${sIdx}`,
-            sku: newSku,
-          };
-        });
+        const clonedSubs = cloneSubOptionsForTarget(
+          sourceSubs,
+          sourceOpt.items || [],
+          opt.items || [],
+          baseSku,
+          allSkus,
+          `${seed}-${oIdx}`
+        );
         return { ...opt, subOptions: clonedSubs };
       });
 
