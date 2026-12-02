@@ -11,6 +11,8 @@ export interface SubOptionFilamentOverride {
   customPricePerGram?: number | string | null;
   customColor?: string | null;
   customColorHex?: string | null;
+  modelWeight?: number | string | null;
+  printingTime?: number | string | null;
   filamentSlots?: OrderFilamentSlot[];
 }
 
@@ -25,6 +27,8 @@ export interface ProductSubOption {
   customPricePerGram?: number | string | null;
   customColor?: string | null;
   customColorHex?: string | null;
+  overrideModelWeight?: number | string | null;
+  overridePrintingTime?: number | string | null;
   filamentSlots?: OrderFilamentSlot[];
   // Per-3D-component filament override keyed by parent ComponentItem.id
   itemFilamentOverrides?: Record<string, SubOptionFilamentOverride>;
@@ -73,7 +77,16 @@ export function resolveEffectiveOption<T extends Record<string, any>>(
     Boolean(subOption.customColor) ||
     Boolean(subOption.customColorHex) ||
     Boolean(subOption.customPricePerGram) ||
+    (subOption.overrideModelWeight !== undefined &&
+      subOption.overrideModelWeight !== null &&
+      subOption.overrideModelWeight !== "") ||
+    (subOption.overridePrintingTime !== undefined &&
+      subOption.overridePrintingTime !== null &&
+      subOption.overridePrintingTime !== "") ||
     subOption.printMode === "multicolor";
+
+  const hasNumOverride = (v: unknown) =>
+    v !== undefined && v !== null && v !== "" && !isNaN(Number(v));
 
   const resolvedItems = parentItems.map((it: any) => {
     if (it?.partType === "non_3d") return it;
@@ -97,6 +110,12 @@ export function resolveEffectiveOption<T extends Record<string, any>>(
           itemOverride.customColorHex !== undefined
             ? itemOverride.customColorHex
             : it.customColorHex,
+        modelWeight: hasNumOverride(itemOverride.modelWeight)
+          ? Number(itemOverride.modelWeight)
+          : it.modelWeight,
+        printingTime: hasNumOverride(itemOverride.printingTime)
+          ? Number(itemOverride.printingTime)
+          : it.printingTime,
         filamentSlots:
           itemOverride.filamentSlots !== undefined
             ? itemOverride.filamentSlots
@@ -121,6 +140,12 @@ export function resolveEffectiveOption<T extends Record<string, any>>(
           subOption.customColor !== undefined ? subOption.customColor : it.customColor,
         customColorHex:
           subOption.customColorHex !== undefined ? subOption.customColorHex : it.customColorHex,
+        modelWeight: hasNumOverride(subOption.overrideModelWeight)
+          ? Number(subOption.overrideModelWeight)
+          : it.modelWeight,
+        printingTime: hasNumOverride(subOption.overridePrintingTime)
+          ? Number(subOption.overridePrintingTime)
+          : it.printingTime,
         filamentSlots:
           subOption.filamentSlots !== undefined ? subOption.filamentSlots : it.filamentSlots,
       };

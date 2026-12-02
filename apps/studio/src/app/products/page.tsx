@@ -5197,6 +5197,8 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                               customPricePerGram: activeSub.customPricePerGram,
                               customColor: activeSub.customColor,
                               customColorHex: activeSub.customColorHex,
+                              modelWeight: activeSub.overrideModelWeight,
+                              printingTime: activeSub.overridePrintingTime,
                               filamentSlots: activeSub.filamentSlots,
                             }
                           : {});
@@ -5206,7 +5208,11 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                         itemFilamentOverrides: nextMap,
                       };
                       if (isFirst3D) {
-                        Object.assign(subPatch, mergedOv);
+                        const { modelWeight: ovW, printingTime: ovT, ...restOv } = mergedOv;
+                        Object.assign(subPatch, restOv, {
+                          overrideModelWeight: ovW,
+                          overridePrintingTime: ovT,
+                        });
                       }
                       handleUpdateSubOption(safeSubIdx, subPatch);
                     };
@@ -5444,6 +5450,8 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                                 activeSub.customColor ?? pItem.customColor,
                                               customColorHex:
                                                 activeSub.customColorHex ?? pItem.customColorHex,
+                                              modelWeight: activeSub.overrideModelWeight,
+                                              printingTime: activeSub.overridePrintingTime,
                                               filamentSlots:
                                                 activeSub.filamentSlots || pItem.filamentSlots,
                                             }
@@ -5453,6 +5461,8 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                               customPricePerGram: pItem.customPricePerGram,
                                               customColor: pItem.customColor,
                                               customColorHex: pItem.customColorHex,
+                                              modelWeight: null,
+                                              printingTime: null,
                                               filamentSlots: pItem.filamentSlots,
                                             });
                                       const ovMulticolor = curOv.printMode === "multicolor";
@@ -5460,6 +5470,27 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                         pItem,
                                         materials
                                       ).perSetWeight;
+                                      const parentT = Number(pItem.printingTime) || 0;
+                                      const effectiveW = compute3DPartFilamentSummary(
+                                        {
+                                          ...pItem,
+                                          printMode: curOv.printMode || pItem.printMode,
+                                          filamentSlots: curOv.filamentSlots ?? pItem.filamentSlots,
+                                          modelWeight:
+                                            curOv.modelWeight !== undefined &&
+                                            curOv.modelWeight !== null &&
+                                            curOv.modelWeight !== ""
+                                              ? Number(curOv.modelWeight)
+                                              : pItem.modelWeight,
+                                        },
+                                        materials
+                                      ).perSetWeight;
+                                      const effectiveT =
+                                        curOv.printingTime !== undefined &&
+                                        curOv.printingTime !== null &&
+                                        curOv.printingTime !== ""
+                                          ? Number(curOv.printingTime)
+                                          : parentT;
 
                                       return (
                                         <div
@@ -5468,7 +5499,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                         >
                                           <div className="flex flex-wrap items-center justify-between gap-2">
                                             <span className="text-[11px] font-bold text-white">
-                                              🖨️ {pItem.name} ({parentW}g)
+                                              🖨️ {pItem.name} ({effectiveW}g • {effectiveT} jam)
                                             </span>
                                             <div className="inline-flex bg-slate-950 p-0.5 rounded-lg border border-slate-800">
                                               <button
@@ -5784,6 +5815,52 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                               </button>
                                             </div>
                                           )}
+
+                                          {/* Override Berat (g) & Durasi Cetak (jam) khusus Sub-Opsi ini */}
+                                          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/70">
+                                            <div>
+                                              <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
+                                                Berat Khusus Sub-Opsi (gram)
+                                              </label>
+                                              {ovMulticolor ? (
+                                                <div className="px-2 py-1 text-[11px] font-mono rounded-lg bg-slate-950 border border-purple-500/30 text-purple-300">
+                                                  {effectiveW}g (total slot multicolor)
+                                                </div>
+                                              ) : (
+                                                <input
+                                                  type="number"
+                                                  min="0"
+                                                  step="0.5"
+                                                  placeholder={`Ikut Induk (${parentW}g)`}
+                                                  value={curOv.modelWeight ?? ""}
+                                                  onChange={(e) =>
+                                                    updateSubItemOverride(pItem.id, isFirst3D, {
+                                                      modelWeight: parseNumInput(e.target.value),
+                                                    })
+                                                  }
+                                                  className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-950 border border-slate-700 text-white placeholder:text-slate-600 focus:outline-none focus:border-purple-400"
+                                                />
+                                              )}
+                                            </div>
+                                            <div>
+                                              <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
+                                                Durasi Cetak Khusus Sub-Opsi (jam)
+                                              </label>
+                                              <input
+                                                type="number"
+                                                min="0"
+                                                step="0.1"
+                                                placeholder={`Ikut Induk (${parentT} jam)`}
+                                                value={curOv.printingTime ?? ""}
+                                                onChange={(e) =>
+                                                  updateSubItemOverride(pItem.id, isFirst3D, {
+                                                    printingTime: parseNumInput(e.target.value),
+                                                  })
+                                                }
+                                                className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-950 border border-slate-700 text-white placeholder:text-slate-600 focus:outline-none focus:border-purple-400"
+                                              />
+                                            </div>
+                                          </div>
                                         </div>
                                       );
                                     })}
@@ -5794,7 +5871,8 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                 {subCosts && (
                                   <div className="p-2 rounded-lg bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
                                     <span className="text-slate-400">
-                                      Berat: <strong className="text-white">{subCosts.totalWeight}g</strong> • HPP:{" "}
+                                      Berat: <strong className="text-white">{subCosts.totalWeight}g</strong> • Durasi:{" "}
+                                      <strong className="text-white">{subCosts.totalTime} jam</strong> • HPP:{" "}
                                       <strong className="text-slate-200">{formatIDR(subCosts.totalBaseCost)}</strong>
                                     </span>
                                     <span className="text-emerald-400">
