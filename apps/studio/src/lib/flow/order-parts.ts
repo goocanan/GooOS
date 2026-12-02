@@ -2,20 +2,42 @@
  * Shared types & stock-readiness logic for Order Component Parts (non-3D) & Packaging
  */
 
+export interface OrderSubPartItem {
+  id: string;
+  name: string;
+  qty: number;
+}
+
+export interface OrderFilamentSlot {
+  id: string;
+  selectedMaterialId?: string | null;
+  customMaterialType?: string | null;
+  customColor?: string | null;
+  customColorHex?: string | null;
+  customPricePerGram?: number | string | null;
+  weight: number | string;
+}
+
 export interface OrderComponentPart {
   id: string;
   name: string;
   partType: "3d_print" | "non_3d";
+  printMode?: "single_color" | "multicolor";
+  subParts?: OrderSubPartItem[];
+  filamentSlots?: OrderFilamentSlot[];
   otherPartCategory?: string | null;
   partNotes?: string | null;
   unitPrice?: number | string | null;
   qtyPart: number;
   selectedAssetId?: string | null;
   selectedMaterialId?: string | null;
+  customPricePerGram?: number | string | null;
   customColor?: string | null;
   customColorHex?: string | null;
   modelWeight?: number | string;
   printingTime?: number | string;
+  infill?: string;
+  layerHeight?: string;
 }
 
 export interface OrderPackagingSlot {
@@ -197,6 +219,30 @@ export function normalizeOrderComponents(raw: any): OrderComponentPart[] {
     id: it?.id || `comp-${idx + 1}`,
     name: it?.name || `Part ${idx + 1}`,
     partType: it?.partType === "non_3d" ? "non_3d" : "3d_print",
+    printMode: it?.printMode === "multicolor" ? "multicolor" : "single_color",
+    subParts: Array.isArray(it?.subParts)
+      ? it.subParts.map((sp: any, spIdx: number) => ({
+          id: sp?.id || `sub-${idx + 1}-${spIdx + 1}`,
+          name: sp?.name || `Bagian ${spIdx + 1}`,
+          qty: Math.max(1, Number(sp?.qty) || 1),
+        }))
+      : [],
+    filamentSlots: Array.isArray(it?.filamentSlots)
+      ? it.filamentSlots.map((fs: any, fsIdx: number) => ({
+          id: fs?.id || `slot-${idx + 1}-${fsIdx + 1}`,
+          selectedMaterialId: fs?.selectedMaterialId || null,
+          customMaterialType: fs?.customMaterialType || null,
+          customColor: fs?.customColor || null,
+          customColorHex: fs?.customColorHex || null,
+          customPricePerGram:
+            fs?.customPricePerGram !== undefined &&
+            fs?.customPricePerGram !== null &&
+            fs?.customPricePerGram !== ""
+              ? Number(fs.customPricePerGram)
+              : null,
+          weight: fs?.weight !== undefined && fs?.weight !== null ? Number(fs.weight) || 0 : 0,
+        }))
+      : [],
     otherPartCategory: it?.otherPartCategory || null,
     partNotes: it?.partNotes || null,
     unitPrice:
@@ -206,10 +252,18 @@ export function normalizeOrderComponents(raw: any): OrderComponentPart[] {
     qtyPart: Math.max(1, Number(it?.qtyPart) || 1),
     selectedAssetId: it?.selectedAssetId || null,
     selectedMaterialId: it?.selectedMaterialId || null,
+    customPricePerGram:
+      it?.customPricePerGram !== undefined &&
+      it?.customPricePerGram !== null &&
+      it?.customPricePerGram !== ""
+        ? Number(it.customPricePerGram)
+        : null,
     customColor: it?.customColor || null,
     customColorHex: it?.customColorHex || null,
     modelWeight: it?.modelWeight !== undefined ? Number(it.modelWeight) : 0,
     printingTime: it?.printingTime !== undefined ? Number(it.printingTime) : 0,
+    infill: it?.infill || undefined,
+    layerHeight: it?.layerHeight || undefined,
   }));
 }
 
@@ -376,5 +430,134 @@ export function evaluateOrderStockReadiness(
     isReadyToShipOrComplete: issues.length === 0,
     issues,
     assetDeductions: Array.from(deductionsMap.values()),
+  };
+}
+
+export interface FilamentMaterialRef {
+  id: string;
+  brand?: string | null;
+  materialType?: string | null;
+  color?: string | null;
+  colorHex?: string | null;
+  pricePerGram?: number | null;
+}
+
+export interface ResolvedFilamentSlotSummary {
+  id: string;
+  label: string;
+  materialType: string;
+  colorName: string;
+  colorHex: string;
+  weight: number;
+  pricePerGram: number;
+  slotCost: number;
+}
+
+export function compute3DPartFilamentSummary(
+  item: Pick<
+    OrderComponentPart,
+    | "printMode"
+    | "filamentSlots"
+    | "selectedMaterialId"
+    | "customPricePerGram"
+    | "customColor"
+    | "customColorHex"
+    | "modelWeight"
+  > & { qtyPart?: number | string },
+  materials: FilamentMaterialRef[]
+) {
+  const qtySet = Math.max(1, Number(item.qtyPart) || 1);
+  const isMulticolor =
+    item.printMode === "multicolor" &&
+    Array.isArray(item.filamentSlots) &&
+    item.filamentSlots.length > 0;
+
+  if (isMulticolor) {
+    const resolvedSlots: ResolvedFilamentSlotSummary[] = (item.filamentSlots || []).map(
+      (slot, idx) => {
+        const mat = materials.find((m) => m.id === slot.selectedMaterialId);
+        const ppg =
+          Number(slot.customPricePerGram) > 0
+            ? Number(slot.customPricePerGram)
+            : mat?.pricePerGram && Number(mat.pricePerGram) > 0
+            ? Number(mat.pricePerGram)
+            : 150;
+        const w = Math.max(0, Number(slot.weight) || 0);
+        const materialType = mat?.materialType || slot.customMaterialType || "PLA";
+        const colorName = mat?.color || slot.customColor || `Warna ${idx + 1}`;
+        const colorHex = mat?.colorHex || slot.customColorHex || "#64748b";
+        const label = mat
+          ? `${mat.brand || ""} ${materialType} • ${colorName}`.trim()
+          : `${materialType} • ${colorName}`;
+        return {
+          id: slot.id || `slot-${idx + 1}`,
+          label,
+          materialType,
+          colorName,
+          colorHex,
+          weight: w,
+          pricePerGram: ppg,
+          slotCost: w * ppg,
+        };
+      }
+    );
+
+    const perSetWeight = resolvedSlots.reduce((s, r) => s + r.weight, 0);
+    const perSetCost = resolvedSlots.reduce((s, r) => s + r.slotCost, 0);
+    const totalWeight = perSetWeight * qtySet;
+    const totalSpoolCost = perSetCost * qtySet;
+    const effectivePricePerGram = perSetWeight > 0 ? perSetCost / perSetWeight : 150;
+
+    return {
+      isMulticolor: true,
+      qtySet,
+      perSetWeight,
+      totalWeight,
+      totalSpoolCost,
+      effectivePricePerGram,
+      slots: resolvedSlots,
+      summaryLabel: resolvedSlots.map((s) => `${s.label} (${s.weight}g)`).join(", "),
+    };
+  }
+
+  const mat = materials.find((m) => m.id === item.selectedMaterialId);
+  const ppg =
+    Number(item.customPricePerGram) > 0
+      ? Number(item.customPricePerGram)
+      : mat?.pricePerGram && Number(mat.pricePerGram) > 0
+      ? Number(mat.pricePerGram)
+      : 150;
+  const perSetWeight = Math.max(0, Number(item.modelWeight) || 0);
+  const totalWeight = perSetWeight * qtySet;
+  const totalSpoolCost = totalWeight * ppg;
+  const colorName = mat?.color || item.customColor || "Standar";
+  const colorHex = mat?.colorHex || item.customColorHex || (item.customColor ? "#a855f7" : "#64748b");
+  const materialType = mat?.materialType || "PLA";
+  const label = mat
+    ? `${mat.brand || ""} ${materialType} • ${colorName}`.trim()
+    : item.customPricePerGram
+    ? `Kustom (@ Rp ${item.customPricePerGram}/g)`
+    : `${materialType} • ${colorName}`;
+
+  return {
+    isMulticolor: false,
+    qtySet,
+    perSetWeight,
+    totalWeight,
+    totalSpoolCost,
+    effectivePricePerGram: ppg,
+    slots: [
+      {
+        id: "single",
+        label,
+        materialType,
+        colorName,
+        colorHex,
+        weight: perSetWeight,
+        pricePerGram: ppg,
+        slotCost: perSetWeight * ppg,
+      },
+    ],
+    summaryLabel: label,
   };
 }

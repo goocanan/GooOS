@@ -64,10 +64,13 @@ import {
   FlowAssetItem,
   OrderPackagingConfig,
   OrderPackagingSlot,
+  OrderSubPartItem,
+  OrderFilamentSlot,
   PACKAGING_SLOTS,
   isPartStockAsset,
   splitPackagingAssetsBySlot,
   normalizeOrderPackaging,
+  compute3DPartFilamentSummary,
 } from "@/lib/flow/order-parts";
 
 // ============================================================================
@@ -77,6 +80,9 @@ interface ComponentItem {
   id: string;
   name: string;
   partType?: "3d_print" | "non_3d";
+  printMode?: "single_color" | "multicolor";
+  subParts?: OrderSubPartItem[];
+  filamentSlots?: OrderFilamentSlot[];
   selectedAssetId?: string | null;
   otherPartCategory?: string | null;
   unitPrice?: number | string | null;
@@ -588,6 +594,9 @@ export default function ProductCatalogPage() {
       id,
       name,
       partType: "3d_print",
+      printMode: "single_color",
+      subParts: [],
+      filamentSlots: [],
       selectedAssetId: null,
       otherPartCategory: null,
       unitPrice: null,
@@ -715,18 +724,10 @@ export default function ProductCatalogPage() {
         };
       }
 
-      const mat = materials.find((m) => m.id === item.selectedMaterialId);
-      const rawPricePerGram =
-        Number(item.customPricePerGram) > 0
-          ? Number(item.customPricePerGram)
-          : mat?.pricePerGram && Number(mat.pricePerGram) > 0
-          ? Number(mat.pricePerGram)
-          : 150;
-
-      const w = Math.max(0, Number(item.modelWeight || 0));
+      const filSummary = compute3DPartFilamentSummary(item, materials);
       const t = Math.max(0, Number(item.printingTime || 0));
 
-      const lineWeight = w * qty;
+      const lineWeight = filSummary.totalWeight;
       const lineTime = t * qty;
 
       // Nilai Jasa Cetak Retail (Bahan & Mesin)
@@ -734,8 +735,8 @@ export default function ProductCatalogPage() {
       const linePrintRetail = lineTime * retailRateHour;
       const lineRetailTotal = lineMatRetail + linePrintRetail;
 
-      // Nilai Modal Pokok Produksi Farm (HPP Riil)
-      const lineSpoolCost = lineWeight * rawPricePerGram;
+      // Nilai Modal Pokok Produksi Farm (HPP Riil) — akurat untuk single color maupun multicolor beda jenis/harga filament
+      const lineSpoolCost = filSummary.totalSpoolCost;
       const lineEnergyCost = printerPowerKw * lineTime * electricityPriceKwh;
       const lineWearCost = lineTime * wearCostPerHour;
       const lineBaseCost = lineSpoolCost + lineEnergyCost + lineWearCost;
@@ -751,7 +752,7 @@ export default function ProductCatalogPage() {
       return {
         ...item,
         partType: "3d_print" as const,
-        rawPricePerGram,
+        rawPricePerGram: filSummary.effectivePricePerGram,
         unitPrice: 0,
         lineOtherCost: 0,
         lineWeight,
@@ -763,13 +764,11 @@ export default function ProductCatalogPage() {
         lineEnergyCost,
         lineWearCost,
         lineBaseCost,
-        matName: mat
-          ? `${mat.brand} ${mat.materialType} • ${mat.color}`
-          : item.customPricePerGram
-          ? `Kustom (@ Rp ${item.customPricePerGram}/g)`
-          : "PLA Standard (@ Rp 150/g)",
-        matColorHex: mat?.colorHex || null,
-        matBrand: mat?.brand || null,
+        matName: filSummary.isMulticolor
+          ? `Multicolor (${filSummary.slots.length} Warna)`
+          : filSummary.summaryLabel,
+        matColorHex: filSummary.slots[0]?.colorHex || null,
+        matBrand: null,
       };
     });
 
@@ -974,6 +973,30 @@ export default function ProductCatalogPage() {
         id: it.id || `item-${Date.now()}-${itIdx + 1}`,
         name: it.name || `Item ${itIdx + 1}`,
         partType: (it.partType === "non_3d" ? "non_3d" : "3d_print") as "3d_print" | "non_3d",
+        printMode: (it.printMode === "multicolor" ? "multicolor" : "single_color") as
+          | "single_color"
+          | "multicolor",
+        subParts: Array.isArray(it.subParts)
+          ? it.subParts.map((sp: any, sIdx: number) => ({
+              id: sp?.id || `sub-${itIdx + 1}-${sIdx + 1}`,
+              name: sp?.name || "",
+              qty: Math.max(1, Number(sp?.qty) || 1),
+            }))
+          : [],
+        filamentSlots: Array.isArray(it.filamentSlots)
+          ? it.filamentSlots.map((fs: any, fIdx: number) => ({
+              id: fs?.id || `slot-${itIdx + 1}-${fIdx + 1}`,
+              selectedMaterialId: fs?.selectedMaterialId || null,
+              customMaterialType: fs?.customMaterialType || "PLA",
+              customColor: fs?.customColor || null,
+              customColorHex: fs?.customColorHex || "#64748b",
+              customPricePerGram:
+                fs?.customPricePerGram !== undefined && fs?.customPricePerGram !== null
+                  ? Number(fs.customPricePerGram)
+                  : null,
+              weight: fs?.weight !== undefined && fs?.weight !== null ? Number(fs.weight) || 0 : 0,
+            }))
+          : [],
         selectedAssetId: it.selectedAssetId || null,
         otherPartCategory: it.otherPartCategory || null,
         unitPrice:
@@ -1213,6 +1236,192 @@ export default function ProductCatalogPage() {
     });
   };
 
+  // Switch 3D Print Mode between Single Color (1 Warna/Filament) & Multicolor (Multi Warna/Filament dalam 1 Bed)
+  const handleSwitchPrintMode = (itemIdx: number, mode: "single_color" | "multicolor") => {
+    setFormData((prev) => {
+      const nextOptions = [...prev.options];
+      const opt = nextOptions[activeOptionIndex];
+      if (!opt) return prev;
+
+      const nextItems = [...opt.items];
+      const targetItem = nextItems[itemIdx];
+      if (!targetItem || (targetItem.printMode || "single_color") === mode) return prev;
+
+      if (mode === "multicolor") {
+        const existingSlots = targetItem.filamentSlots || [];
+        const baseWeight = Math.max(0, Number(targetItem.modelWeight) || 0);
+        const firstSlotWeight = baseWeight > 0 ? Math.round((baseWeight * 0.7) * 10) / 10 : 25;
+        const secondSlotWeight = baseWeight > 0 ? Math.round((baseWeight * 0.3) * 10) / 10 : 15;
+        const secondMat =
+          materials.find((m) => m.id !== targetItem.selectedMaterialId) || materials[0] || null;
+
+        const initializedSlots: OrderFilamentSlot[] =
+          existingSlots.length > 0
+            ? existingSlots
+            : [
+                {
+                  id: `slot-${Date.now()}-1`,
+                  selectedMaterialId: targetItem.selectedMaterialId || materials[0]?.id || null,
+                  customMaterialType: "PLA",
+                  customColor: targetItem.customColor || "Hitam",
+                  customColorHex: targetItem.customColorHex || "#1e293b",
+                  customPricePerGram: targetItem.customPricePerGram || null,
+                  weight: firstSlotWeight,
+                },
+                {
+                  id: `slot-${Date.now()}-2`,
+                  selectedMaterialId: secondMat?.id || null,
+                  customMaterialType: "PLA",
+                  customColor: "Putih",
+                  customColorHex: "#f8fafc",
+                  customPricePerGram: null,
+                  weight: secondSlotWeight,
+                },
+              ];
+
+        const totalWeight = initializedSlots.reduce((s, sl) => s + (Number(sl.weight) || 0), 0);
+        nextItems[itemIdx] = {
+          ...targetItem,
+          printMode: "multicolor",
+          filamentSlots: initializedSlots,
+          modelWeight: totalWeight,
+        };
+      } else {
+        const summary = compute3DPartFilamentSummary(targetItem, materials);
+        nextItems[itemIdx] = {
+          ...targetItem,
+          printMode: "single_color",
+          modelWeight:
+            summary.perSetWeight > 0
+              ? summary.perSetWeight
+              : Number(targetItem.modelWeight) || 50,
+        };
+      }
+
+      nextOptions[activeOptionIndex] = { ...opt, items: nextItems };
+      return { ...prev, options: nextOptions };
+    });
+  };
+
+  // Sub-parts inside a single 3D Print bed (multiple parts sharing same filament/bed)
+  const handleAddSubPart = (itemIdx: number) => {
+    setFormData((prev) => {
+      const nextOptions = [...prev.options];
+      const opt = nextOptions[activeOptionIndex];
+      const item = opt?.items?.[itemIdx];
+      if (!opt || !item) return prev;
+      const existing = item.subParts || [];
+      const nextSubs: OrderSubPartItem[] = [
+        ...existing,
+        { id: `sub-${Date.now()}-${existing.length + 1}`, name: "", qty: 1 },
+      ];
+      const nextItems = opt.items.map((it, i) => (i === itemIdx ? { ...it, subParts: nextSubs } : it));
+      nextOptions[activeOptionIndex] = { ...opt, items: nextItems };
+      return { ...prev, options: nextOptions };
+    });
+  };
+
+  const handleUpdateSubPart = (
+    itemIdx: number,
+    subIdx: number,
+    patch: Partial<OrderSubPartItem>
+  ) => {
+    setFormData((prev) => {
+      const nextOptions = [...prev.options];
+      const opt = nextOptions[activeOptionIndex];
+      const item = opt?.items?.[itemIdx];
+      if (!opt || !item) return prev;
+      const nextSubs = (item.subParts || []).map((sp, i) =>
+        i === subIdx ? { ...sp, ...patch } : sp
+      );
+      const nextItems = opt.items.map((it, i) => (i === itemIdx ? { ...it, subParts: nextSubs } : it));
+      nextOptions[activeOptionIndex] = { ...opt, items: nextItems };
+      return { ...prev, options: nextOptions };
+    });
+  };
+
+  const handleRemoveSubPart = (itemIdx: number, subIdx: number) => {
+    setFormData((prev) => {
+      const nextOptions = [...prev.options];
+      const opt = nextOptions[activeOptionIndex];
+      const item = opt?.items?.[itemIdx];
+      if (!opt || !item) return prev;
+      const nextSubs = (item.subParts || []).filter((_, i) => i !== subIdx);
+      const nextItems = opt.items.map((it, i) => (i === itemIdx ? { ...it, subParts: nextSubs } : it));
+      nextOptions[activeOptionIndex] = { ...opt, items: nextItems };
+      return { ...prev, options: nextOptions };
+    });
+  };
+
+  // Multicolor / Multi-filament Slots inside a 3D Print bed
+  const handleAddFilamentSlot = (itemIdx: number) => {
+    setFormData((prev) => {
+      const nextOptions = [...prev.options];
+      const opt = nextOptions[activeOptionIndex];
+      const item = opt?.items?.[itemIdx];
+      if (!opt || !item) return prev;
+      const existing = item.filamentSlots || [];
+      const unusedMat =
+        materials.find((m) => !existing.some((sl) => sl.selectedMaterialId === m.id)) || null;
+      const nextSlots: OrderFilamentSlot[] = [
+        ...existing,
+        {
+          id: `slot-${Date.now()}-${existing.length + 1}`,
+          selectedMaterialId: unusedMat?.id || null,
+          customMaterialType: "PLA",
+          customColor: `Warna ${existing.length + 1}`,
+          customColorHex: "#3b82f6",
+          customPricePerGram: null,
+          weight: 10,
+        },
+      ];
+      const totalW = nextSlots.reduce((s, sl) => s + (Number(sl.weight) || 0), 0);
+      const nextItems = opt.items.map((it, i) =>
+        i === itemIdx ? { ...it, filamentSlots: nextSlots, modelWeight: totalW } : it
+      );
+      nextOptions[activeOptionIndex] = { ...opt, items: nextItems };
+      return { ...prev, options: nextOptions };
+    });
+  };
+
+  const handleUpdateFilamentSlot = (
+    itemIdx: number,
+    slotIdx: number,
+    patch: Partial<OrderFilamentSlot>
+  ) => {
+    setFormData((prev) => {
+      const nextOptions = [...prev.options];
+      const opt = nextOptions[activeOptionIndex];
+      const item = opt?.items?.[itemIdx];
+      if (!opt || !item) return prev;
+      const nextSlots = (item.filamentSlots || []).map((sl, i) =>
+        i === slotIdx ? { ...sl, ...patch } : sl
+      );
+      const totalW = nextSlots.reduce((s, sl) => s + (Number(sl.weight) || 0), 0);
+      const nextItems = opt.items.map((it, i) =>
+        i === itemIdx ? { ...it, filamentSlots: nextSlots, modelWeight: totalW } : it
+      );
+      nextOptions[activeOptionIndex] = { ...opt, items: nextItems };
+      return { ...prev, options: nextOptions };
+    });
+  };
+
+  const handleRemoveFilamentSlot = (itemIdx: number, slotIdx: number) => {
+    setFormData((prev) => {
+      const nextOptions = [...prev.options];
+      const opt = nextOptions[activeOptionIndex];
+      const item = opt?.items?.[itemIdx];
+      if (!opt || !item || (item.filamentSlots || []).length <= 1) return prev;
+      const nextSlots = (item.filamentSlots || []).filter((_, i) => i !== slotIdx);
+      const totalW = nextSlots.reduce((s, sl) => s + (Number(sl.weight) || 0), 0);
+      const nextItems = opt.items.map((it, i) =>
+        i === itemIdx ? { ...it, filamentSlots: nextSlots, modelWeight: totalW } : it
+      );
+      nextOptions[activeOptionIndex] = { ...opt, items: nextItems };
+      return { ...prev, options: nextOptions };
+    });
+  };
+
   // Update Packaging Slot (cardboard / bubblewrap / mailwrap) and auto-sync packagingCost
   const handleUpdatePackagingSlot = (
     slotKey: keyof OrderPackagingConfig,
@@ -1354,10 +1563,42 @@ export default function ProductCatalogPage() {
 
         const processedItems = (opt.items || []).map((it, itemIdx) => {
           const isNon3D = it.partType === "non_3d";
+          const filSum = isNon3D ? null : compute3DPartFilamentSummary(it, materials);
+          const cleanSubParts =
+            !isNon3D && Array.isArray(it.subParts)
+              ? it.subParts
+                  .filter((sp) => sp && sp.name && sp.name.trim() !== "")
+                  .map((sp, spIdx) => ({
+                    id: sp.id || `sub-${Date.now()}-${spIdx}`,
+                    name: sp.name.trim(),
+                    qty: Math.max(1, Number(sp.qty) || 1),
+                  }))
+              : [];
+          const cleanSlots =
+            !isNon3D && it.printMode === "multicolor" && Array.isArray(it.filamentSlots)
+              ? it.filamentSlots.map((fs, fsIdx) => ({
+                  id: fs.id || `slot-${Date.now()}-${fsIdx}`,
+                  selectedMaterialId: fs.selectedMaterialId || null,
+                  customMaterialType: fs.customMaterialType || "PLA",
+                  customColor: fs.customColor || null,
+                  customColorHex: fs.customColorHex || null,
+                  customPricePerGram:
+                    fs.customPricePerGram !== "" &&
+                    fs.customPricePerGram !== null &&
+                    fs.customPricePerGram !== undefined
+                      ? Number(fs.customPricePerGram)
+                      : null,
+                  weight: Math.max(0, Number(fs.weight) || 0),
+                }))
+              : [];
+
           return {
             id: it.id || `item-${Date.now()}-${itemIdx}`,
             name: it.name || (isNon3D ? `Part Tambahan ${itemIdx + 1}` : `Part ${itemIdx + 1}`),
             partType: isNon3D ? "non_3d" : "3d_print",
+            printMode: isNon3D ? "single_color" : it.printMode === "multicolor" ? "multicolor" : "single_color",
+            subParts: cleanSubParts,
+            filamentSlots: cleanSlots,
             selectedAssetId: isNon3D ? it.selectedAssetId || null : null,
             otherPartCategory: isNon3D ? it.otherPartCategory || "Lainnya" : null,
             unitPrice: isNon3D
@@ -1374,7 +1615,7 @@ export default function ProductCatalogPage() {
               : null,
             customColor: isNon3D ? null : it.customColor || null,
             customColorHex: isNon3D ? null : it.customColorHex || null,
-            modelWeight: isNon3D ? 0 : Number(it.modelWeight) || 0,
+            modelWeight: isNon3D ? 0 : filSum?.perSetWeight ?? (Number(it.modelWeight) || 0),
             printingTime: isNon3D ? 0 : Number(it.printingTime) || 0,
             qtyPart: Math.max(1, Number(it.qtyPart) || 1),
             infill: it.infill || "15",
@@ -1924,6 +2165,31 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                               );
                             }
 
+                            const filSum = compute3DPartFilamentSummary(singleIt, materials);
+                            if (filSum.isMulticolor) {
+                              return (
+                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-purple-500/10 border border-purple-500/30 text-[10px] text-purple-200 font-sans">
+                                  <span className="flex items-center -space-x-1">
+                                    {filSum.slots.slice(0, 4).map((sl) => (
+                                      <span
+                                        key={sl.id}
+                                        className="w-2.5 h-2.5 rounded-full border border-slate-900 inline-block shadow-xs"
+                                        style={{ backgroundColor: sl.colorHex }}
+                                        title={sl.label}
+                                      />
+                                    ))}
+                                  </span>
+                                  <span className="truncate max-w-[150px] font-semibold">
+                                    Multicolor ({filSum.slots.length} Warna
+                                    {singleIt.subParts && singleIt.subParts.length > 0
+                                      ? ` • ${singleIt.subParts.length} Part`
+                                      : ""}
+                                    )
+                                  </span>
+                                </span>
+                              );
+                            }
+
                             const itemMat = materials.find((m) => m.id === singleIt.selectedMaterialId);
                             const colorHex = itemMat?.colorHex || singleIt.customColorHex || (singleIt.customColor ? "#a855f7" : null);
                             const colorLabel = itemMat
@@ -1932,15 +2198,22 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                               ? `Kustom: ${singleIt.customColor}`
                               : null;
 
-                            if (!colorLabel) return null;
+                            if (!colorLabel && (!singleIt.subParts || singleIt.subParts.length === 0)) return null;
 
                             return (
                               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-[10px] text-slate-300 font-sans">
-                                <span
-                                  className="w-2.5 h-2.5 rounded-full border border-white/20 inline-block shrink-0 shadow-xs"
-                                  style={{ backgroundColor: colorHex || "#64748b" }}
-                                />
-                                <span className="truncate max-w-[120px]">{colorLabel}</span>
+                                {colorLabel && (
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border border-white/20 inline-block shrink-0 shadow-xs"
+                                    style={{ backgroundColor: colorHex || "#64748b" }}
+                                  />
+                                )}
+                                <span className="truncate max-w-[150px]">
+                                  {colorLabel || "1 Warna"}
+                                  {singleIt.subParts && singleIt.subParts.length > 0
+                                    ? ` • ${singleIt.subParts.length} Part`
+                                    : ""}
+                                </span>
                               </span>
                             );
                           })()}
@@ -2065,6 +2338,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                 );
                               }
 
+                              const filSum = compute3DPartFilamentSummary(it, materials);
                               const itemMat = materials.find((m) => m.id === it.selectedMaterialId);
                               const colorHex = itemMat?.colorHex || it.customColorHex || (it.customColor ? "#a855f7" : "#64748b");
                               const colorLabel = itemMat
@@ -2076,24 +2350,58 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                               return (
                                 <div
                                   key={it.id || idx}
-                                  className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs flex justify-between items-center"
+                                  className={`bg-slate-950 rounded-xl p-2.5 text-xs flex justify-between items-start gap-2 border ${
+                                    filSum.isMulticolor ? "border-purple-500/30" : "border-slate-800"
+                                  }`}
                                 >
-                                  <div className="min-w-0 pr-2">
+                                  <div className="min-w-0 pr-2 space-y-1">
                                     <div className="flex items-center gap-1.5 flex-wrap">
-                                      <div className="font-bold text-white truncate max-w-[130px]">
+                                      <div className="font-bold text-white truncate max-w-[150px]">
                                         {it.name || `Komponen ${idx + 1}`}
                                       </div>
-                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] text-slate-300 shrink-0">
-                                        <span
-                                          className="w-2 h-2 rounded-full border border-white/20 inline-block shrink-0 shadow-xs"
-                                          style={{ backgroundColor: colorHex }}
-                                        />
-                                        <span className="truncate max-w-[90px]">{colorLabel}</span>
-                                      </span>
+                                      {filSum.isMulticolor ? (
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-[10px] text-purple-200 shrink-0">
+                                          <span className="flex items-center -space-x-1">
+                                            {filSum.slots.slice(0, 4).map((sl) => (
+                                              <span
+                                                key={sl.id}
+                                                className="w-2 h-2 rounded-full border border-slate-900 inline-block"
+                                                style={{ backgroundColor: sl.colorHex }}
+                                              />
+                                            ))}
+                                          </span>
+                                          <span>Multicolor ({filSum.slots.length})</span>
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] text-slate-300 shrink-0">
+                                          <span
+                                            className="w-2 h-2 rounded-full border border-white/20 inline-block shrink-0 shadow-xs"
+                                            style={{ backgroundColor: colorHex }}
+                                          />
+                                          <span className="truncate max-w-[90px]">{colorLabel}</span>
+                                        </span>
+                                      )}
                                     </div>
-                                    <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                                      {it.modelWeight}g • {it.printingTime} jam
+                                    <div className="text-[10px] text-slate-400 font-mono">
+                                      {filSum.perSetWeight}g • {it.printingTime} jam
+                                      {filSum.isMulticolor && (
+                                        <span className="block text-[9px] text-purple-300/90 mt-0.5 font-sans">
+                                          {filSum.slots.map((s) => `${s.label} (${s.weight}g)`).join(" • ")}
+                                        </span>
+                                      )}
                                     </div>
+                                    {it.subParts && it.subParts.length > 0 && (
+                                      <div className="flex flex-wrap gap-1 pt-0.5">
+                                        {it.subParts.map((sp, spIdx) => (
+                                          <span
+                                            key={sp.id || spIdx}
+                                            className="text-[9px] px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300"
+                                          >
+                                            {sp.name} ({sp.qty}x)
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
                                   <span className="text-[10px] bg-slate-900 text-amber-400 font-mono font-bold px-2 py-0.5 rounded border border-slate-800 shrink-0">
                                     {it.qtyPart || 1} pcs
@@ -2415,6 +2723,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                         );
                       }
 
+                      const filSum = compute3DPartFilamentSummary(it, materials);
                       const itemMat = materials.find((m) => m.id === it.selectedMaterialId);
                       const colorHex = itemMat?.colorHex || it.customColorHex || (it.customColor ? "#a855f7" : "#64748b");
                       const colorLabel = itemMat
@@ -2426,23 +2735,69 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                       return (
                         <div
                           key={it.id || idx}
-                          className="bg-slate-900/80 p-2.5 rounded-xl border border-slate-800/80 flex items-center justify-between text-xs"
+                          className={`bg-slate-900/80 p-2.5 rounded-xl border flex items-start justify-between gap-2 text-xs ${
+                            filSum.isMulticolor ? "border-purple-500/30" : "border-slate-800/80"
+                          }`}
                         >
-                          <div className="min-w-0 pr-2">
+                          <div className="min-w-0 pr-2 space-y-1">
                             <div className="flex items-center gap-2 flex-wrap">
                               <p className="font-bold text-slate-200 truncate">{it.name || `Part ${idx + 1}`}</p>
-                              {/* Badge Warna Spul Filamen */}
-                              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-[10px] font-medium text-slate-300 shrink-0">
-                                <span
-                                  className="w-2.5 h-2.5 rounded-full border border-white/20 inline-block shrink-0 shadow-xs"
-                                  style={{ backgroundColor: colorHex }}
-                                />
-                                <span className="truncate max-w-[160px]">{colorLabel}</span>
-                              </span>
+                              {filSum.isMulticolor ? (
+                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-purple-500/15 border border-purple-500/30 text-[10px] font-medium text-purple-200 shrink-0">
+                                  <span className="flex items-center -space-x-1">
+                                    {filSum.slots.slice(0, 5).map((sl) => (
+                                      <span
+                                        key={sl.id}
+                                        className="w-2.5 h-2.5 rounded-full border border-slate-900 inline-block"
+                                        style={{ backgroundColor: sl.colorHex }}
+                                      />
+                                    ))}
+                                  </span>
+                                  <span>Multicolor ({filSum.slots.length} Warna/Filament)</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-[10px] font-medium text-slate-300 shrink-0">
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border border-white/20 inline-block shrink-0 shadow-xs"
+                                    style={{ backgroundColor: colorHex }}
+                                  />
+                                  <span className="truncate max-w-[160px]">{colorLabel}</span>
+                                </span>
+                              )}
                             </div>
-                            <p className="text-[10px] text-slate-400 font-mono mt-0.5">
-                              {it.modelWeight || 0}g • {it.printingTime || 0} jam • infill {it.infill || "15"}%
+                            <p className="text-[10px] text-slate-400 font-mono">
+                              {filSum.perSetWeight}g • {it.printingTime || 0} jam • infill {it.infill || "15"}%
                             </p>
+                            {filSum.isMulticolor && (
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {filSum.slots.map((sl) => (
+                                  <span
+                                    key={sl.id}
+                                    className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded bg-slate-950 border border-purple-500/30 text-purple-200"
+                                  >
+                                    <span
+                                      className="w-2 h-2 rounded-full inline-block"
+                                      style={{ backgroundColor: sl.colorHex }}
+                                    />
+                                    <span>
+                                      {sl.label} ({sl.weight}g)
+                                    </span>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            {it.subParts && it.subParts.length > 0 && (
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {it.subParts.map((sp, spIdx) => (
+                                  <span
+                                    key={sp.id || spIdx}
+                                    className="text-[9px] px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300"
+                                  >
+                                    Bagian: {sp.name} ({sp.qty}x)
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                           </div>
                           <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-slate-800 text-amber-300 shrink-0">
                             {it.qtyPart || 1} pcs
@@ -3308,15 +3663,11 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                     <div className="space-y-2.5">
                       {currentOption.items.map((item, itIdx) => {
                         const isNon3D = item.partType === "non_3d";
+                        const isMulticolor = !isNon3D && item.printMode === "multicolor";
                         const selectedMat = materials.find((m) => m.id === item.selectedMaterialId);
-                        const effectivePpg =
-                          Number(item.customPricePerGram) > 0
-                            ? Number(item.customPricePerGram)
-                            : selectedMat?.pricePerGram && Number(selectedMat.pricePerGram) > 0
-                            ? Number(selectedMat.pricePerGram)
-                            : 150;
-                        const partWeightTotal = (Number(item.modelWeight) || 0) * (Number(item.qtyPart) || 1);
-                        const partMatCostTotal = partWeightTotal * effectivePpg;
+                        const filSummary = compute3DPartFilamentSummary(item, materials);
+                        const effectivePpg = filSummary.effectivePricePerGram;
+                        const partMatCostTotal = filSummary.totalSpoolCost;
                         const otherPartUnitPrice = Math.max(0, Number(item.unitPrice) || 0);
                         const otherPartQty = Math.max(1, Number(item.qtyPart) || 1);
                         const otherPartSubtotal = otherPartUnitPrice * otherPartQty;
@@ -3325,12 +3676,16 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                           <div
                             key={item.id || itIdx}
                             className={`bg-slate-900/90 p-3 rounded-2xl border space-y-2.5 ${
-                              isNon3D ? "border-cyan-500/30" : "border-slate-800"
+                              isNon3D
+                                ? "border-cyan-500/30"
+                                : isMulticolor
+                                ? "border-purple-500/40"
+                                : "border-slate-800"
                             }`}
                           >
                             {/* Part Type Switcher Header */}
                             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="text-[10px] font-mono font-bold text-slate-500 mr-1">
                                   #{itIdx + 1}
                                 </span>
@@ -3360,6 +3715,36 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                     <span>Part Lain / Aksesoris</span>
                                   </button>
                                 </div>
+
+                                {!isNon3D && (
+                                  <div className="inline-flex bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSwitchPrintMode(itIdx, "single_color")}
+                                      className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                                        !isMulticolor
+                                          ? "bg-slate-800 text-white"
+                                          : "text-slate-400 hover:text-slate-200"
+                                      }`}
+                                      title="1 Warna & 1 Jenis Filament dalam 1 Bed"
+                                    >
+                                      1 Warna (1 Filament)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSwitchPrintMode(itIdx, "multicolor")}
+                                      className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                        isMulticolor
+                                          ? "bg-gradient-to-r from-purple-600 to-rose-600 text-white shadow-xs"
+                                          : "text-slate-400 hover:text-slate-200"
+                                      }`}
+                                      title="Multicolor: 1 Bed dengan Kombinasi Beberapa Warna & Jenis Filament Berbeda"
+                                    >
+                                      <Sparkles className="w-3 h-3" />
+                                      <span>Multicolor (Multi Filament)</span>
+                                    </button>
+                                  </div>
+                                )}
                               </div>
 
                               {currentOption.items.length > 1 && (
@@ -3590,172 +3975,438 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                             ) : (
                               /* 3D PRINTING PART */
                               <>
-                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-start">
-                                  {/* Part Name */}
-                                  <div className="sm:col-span-4">
-                                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
-                                      Nama Bagian / Part
-                                    </label>
-                                    <input
-                                      type="text"
-                                      placeholder="Contoh: Bodi Utama / Tutup"
-                                      value={item.name}
-                                      onChange={(e) =>
-                                        handleItemChange(itIdx, "name", e.target.value)
-                                      }
-                                      className="w-full px-2.5 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500"
-                                    />
-                                  </div>
-
-                                  {/* Material / Spool Selector */}
-                                  <div className={item.selectedMaterialId ? "sm:col-span-5" : "sm:col-span-4"}>
-                                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
-                                      Pilihan Spul Filamen Stok
-                                    </label>
-                                    <select
-                                      value={item.selectedMaterialId || ""}
-                                      onChange={(e) =>
-                                        handleItemChange(
-                                          itIdx,
-                                          "selectedMaterialId",
-                                          e.target.value ? e.target.value : null
-                                        )
-                                      }
-                                      className="w-full px-2 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500 truncate"
-                                    >
-                                      <option value="">
-                                        Kustom Filamen
-                                      </option>
-                                      {materials.map((m) => (
-                                        <option key={m.id} value={m.id}>
-                                          {m.brand} {m.materialType} • {m.color} (@ Rp {Math.round(m.pricePerGram || 150)}/g)
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </div>
-
-                                  {/* Jika Spool Dipilih dari Stok: Badge Warna & Harga */}
-                                  {item.selectedMaterialId && (
-                                    <div className="sm:col-span-3 pt-3.5">
-                                      <div className="flex items-center gap-1.5 text-xs font-mono text-emerald-400 bg-slate-950 px-2.5 py-1.5 rounded-xl border border-slate-800">
-                                        <span
-                                          className="w-3 h-3 rounded-full border border-white/20 inline-block shrink-0 shadow-xs"
-                                          style={{ backgroundColor: selectedMat?.colorHex || '#10b981' }}
-                                        />
-                                        <span className="truncate text-[11px] font-medium text-slate-300">
-                                          {selectedMat?.color || "Spool"} (Rp {Math.round(effectivePpg)}/g)
-                                        </span>
-                                      </div>
-                                    </div>
-                                  )}
-
-                                  {/* Jika Kustom Filamen: Harga per gram */}
-                                  {!item.selectedMaterialId && (
-                                    <div className="sm:col-span-4">
-                                      <label className="block text-[9px] font-bold text-amber-400 uppercase mb-0.5">
-                                        Harga / Gram (Rp)
-                                      </label>
-                                      <input
-                                        type="number"
-                                        min="1"
-                                        placeholder="150"
-                                        value={item.customPricePerGram ?? ""}
-                                        onChange={(e) =>
-                                          handleItemChange(
-                                            itIdx,
-                                            "customPricePerGram",
-                                            parseNumInput(e.target.value)
-                                          )
-                                        }
-                                        className="w-full px-2.5 py-1.5 text-xs font-mono rounded-xl bg-slate-950 border border-amber-500/40 text-amber-300 focus:outline-none"
-                                      />
-                                    </div>
-                                  )}
-                                </div>
-
-                                {/* Opsi Warna Filamen jika Pilihan Spul di Kustom */}
-                                {!item.selectedMaterialId && (
-                                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-purple-500/30 flex flex-col sm:flex-row items-start sm:items-center gap-2">
-                                    <div className="flex items-center gap-1.5 shrink-0">
-                                      <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse" />
-                                      <label className="text-[10px] font-bold text-purple-300 uppercase tracking-wide">
-                                        Warna Filamen:
-                                      </label>
-                                    </div>
-
-                                    <div className="flex items-center gap-2 flex-1 w-full sm:w-auto">
-                                      {/* Color picker */}
-                                      <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 shrink-0">
+                                {!isMulticolor ? (
+                                  <>
+                                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-start">
+                                      {/* Part / Bed Name */}
+                                      <div className="sm:col-span-4">
+                                        <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
+                                          Nama Plate / Part Utama
+                                        </label>
                                         <input
-                                          type="color"
-                                          value={item.customColorHex || "#64748b"}
-                                          onChange={(e) => handleItemChange(itIdx, "customColorHex", e.target.value)}
-                                          className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
-                                          title="Pilih warna hex filamen"
+                                          type="text"
+                                          placeholder="Contoh: Bodi Utama / Plate 1"
+                                          value={item.name}
+                                          onChange={(e) =>
+                                            handleItemChange(itIdx, "name", e.target.value)
+                                          }
+                                          className="w-full px-2.5 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500"
                                         />
-                                        <span className="text-[10px] font-mono text-slate-300 uppercase">
-                                          {item.customColorHex || "#64748B"}
-                                        </span>
                                       </div>
 
-                                      {/* Nama Warna text input */}
+                                      {/* Material / Spool Selector */}
+                                      <div className={item.selectedMaterialId ? "sm:col-span-5" : "sm:col-span-4"}>
+                                        <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
+                                          Pilihan Spul Filamen Stok
+                                        </label>
+                                        <select
+                                          value={item.selectedMaterialId || ""}
+                                          onChange={(e) =>
+                                            handleItemChange(
+                                              itIdx,
+                                              "selectedMaterialId",
+                                              e.target.value ? e.target.value : null
+                                            )
+                                          }
+                                          className="w-full px-2 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500 truncate"
+                                        >
+                                          <option value="">Kustom Filamen</option>
+                                          {materials.map((m) => (
+                                            <option key={m.id} value={m.id}>
+                                              {m.brand} {m.materialType} • {m.color} (@ Rp {Math.round(m.pricePerGram || 150)}/g)
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+
+                                      {/* Jika Spool Dipilih dari Stok: Badge Warna & Harga */}
+                                      {item.selectedMaterialId && (
+                                        <div className="sm:col-span-3 pt-3.5">
+                                          <div className="flex items-center gap-1.5 text-xs font-mono text-emerald-400 bg-slate-950 px-2.5 py-1.5 rounded-xl border border-slate-800">
+                                            <span
+                                              className="w-3 h-3 rounded-full border border-white/20 inline-block shrink-0 shadow-xs"
+                                              style={{ backgroundColor: selectedMat?.colorHex || "#10b981" }}
+                                            />
+                                            <span className="truncate text-[11px] font-medium text-slate-300">
+                                              {selectedMat?.color || "Spool"} (Rp {Math.round(effectivePpg)}/g)
+                                            </span>
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {/* Jika Kustom Filamen: Harga per gram */}
+                                      {!item.selectedMaterialId && (
+                                        <div className="sm:col-span-4">
+                                          <label className="block text-[9px] font-bold text-amber-400 uppercase mb-0.5">
+                                            Harga / Gram (Rp)
+                                          </label>
+                                          <input
+                                            type="number"
+                                            min="1"
+                                            placeholder="150"
+                                            value={item.customPricePerGram ?? ""}
+                                            onChange={(e) =>
+                                              handleItemChange(
+                                                itIdx,
+                                                "customPricePerGram",
+                                                parseNumInput(e.target.value)
+                                              )
+                                            }
+                                            className="w-full px-2.5 py-1.5 text-xs font-mono rounded-xl bg-slate-950 border border-amber-500/40 text-amber-300 focus:outline-none"
+                                          />
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {/* Opsi Warna Filamen jika Pilihan Spul di Kustom */}
+                                    {!item.selectedMaterialId && (
+                                      <div className="p-2.5 rounded-xl bg-slate-950/80 border border-purple-500/30 flex flex-col sm:flex-row items-start sm:items-center gap-2">
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse" />
+                                          <label className="text-[10px] font-bold text-purple-300 uppercase tracking-wide">
+                                            Warna Filamen:
+                                          </label>
+                                        </div>
+
+                                        <div className="flex items-center gap-2 flex-1 w-full sm:w-auto">
+                                          <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 shrink-0">
+                                            <input
+                                              type="color"
+                                              value={item.customColorHex || "#64748b"}
+                                              onChange={(e) => handleItemChange(itIdx, "customColorHex", e.target.value)}
+                                              className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
+                                              title="Pilih warna hex filamen"
+                                            />
+                                            <span className="text-[10px] font-mono text-slate-300 uppercase">
+                                              {item.customColorHex || "#64748B"}
+                                            </span>
+                                          </div>
+
+                                          <input
+                                            type="text"
+                                            placeholder="Nama Warna (cth: Hitam Doff, Putih, Silk Gold)"
+                                            value={item.customColor || ""}
+                                            onChange={(e) => handleItemChange(itIdx, "customColor", e.target.value)}
+                                            className="flex-1 px-2.5 py-1 text-xs rounded-lg bg-slate-900 border border-slate-700 text-white placeholder:text-slate-500 focus:outline-none focus:border-purple-500"
+                                          />
+
+                                          <div className="hidden md:flex items-center gap-1">
+                                            {[
+                                              { name: "Hitam", hex: "#1e293b" },
+                                              { name: "Putih", hex: "#f8fafc" },
+                                              { name: "Abu", hex: "#94a3b8" },
+                                              { name: "Merah", hex: "#ef4444" },
+                                              { name: "Biru", hex: "#3b82f6" },
+                                              { name: "Gold", hex: "#eab308" },
+                                            ].map((c) => (
+                                              <button
+                                                key={c.name}
+                                                type="button"
+                                                onClick={() => {
+                                                  handleItemChange(itIdx, "customColor", c.name);
+                                                  handleItemChange(itIdx, "customColorHex", c.hex);
+                                                }}
+                                                className="w-4 h-4 rounded-full border border-white/20 transition-transform hover:scale-125"
+                                                style={{ backgroundColor: c.hex }}
+                                                title={`Set ${c.name}`}
+                                              />
+                                            ))}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </>
+                                ) : (
+                                  /* MULTICOLOR / MULTI-FILAMENT BED (1 Bed dengan Kombinasi Banyak Warna & Jenis Filament Berbeda) */
+                                  <div className="space-y-2.5">
+                                    <div>
+                                      <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
+                                        Nama Plate / Komponen Bed Multicolor
+                                      </label>
                                       <input
                                         type="text"
-                                        placeholder="Nama Warna (cth: Hitam Doff, Putih, Silk Gold)"
-                                        value={item.customColor || ""}
-                                        onChange={(e) => handleItemChange(itIdx, "customColor", e.target.value)}
-                                        className="flex-1 px-2.5 py-1 text-xs rounded-lg bg-slate-900 border border-slate-700 text-white placeholder:text-slate-500 focus:outline-none focus:border-purple-500"
+                                        placeholder="Contoh: Plate Multicolor — Karakter & Base"
+                                        value={item.name}
+                                        onChange={(e) =>
+                                          handleItemChange(itIdx, "name", e.target.value)
+                                        }
+                                        className="w-full px-2.5 py-1.5 text-xs rounded-xl bg-slate-950 border border-purple-500/30 text-white focus:outline-none focus:border-purple-400"
                                       />
+                                    </div>
 
-                                      {/* Quick Presets */}
-                                      <div className="hidden md:flex items-center gap-1">
-                                        {[
-                                          { name: "Hitam", hex: "#1e293b" },
-                                          { name: "Putih", hex: "#f8fafc" },
-                                          { name: "Abu", hex: "#94a3b8" },
-                                          { name: "Merah", hex: "#ef4444" },
-                                          { name: "Biru", hex: "#3b82f6" },
-                                          { name: "Gold", hex: "#eab308" },
-                                        ].map((c) => (
-                                          <button
-                                            key={c.name}
-                                            type="button"
-                                            onClick={() => {
-                                              handleItemChange(itIdx, "customColor", c.name);
-                                              handleItemChange(itIdx, "customColorHex", c.hex);
-                                            }}
-                                            className="w-4 h-4 rounded-full border border-white/20 transition-transform hover:scale-125"
-                                            style={{ backgroundColor: c.hex }}
-                                            title={`Set ${c.name}`}
-                                          />
-                                        ))}
+                                    <div className="p-2.5 rounded-xl bg-slate-950/90 border border-purple-500/30 space-y-2">
+                                      <div className="flex items-center justify-between flex-wrap gap-2">
+                                        <div>
+                                          <span className="text-[10px] font-bold text-purple-300 uppercase tracking-wide flex items-center gap-1.5">
+                                            <Sparkles className="w-3 h-3" />
+                                            <span>Kombinasi Warna &amp; Jenis Filament (1 Bed Multicolor)</span>
+                                          </span>
+                                          <span className="text-[10px] text-slate-400 block">
+                                            Pilih kombinasi warna maupun jenis filament berbeda (cth: PLA + PETG / Multi-warna AMS) dalam 1 kali cetak
+                                          </span>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAddFilamentSlot(itIdx)}
+                                          className="px-2.5 py-1 rounded-lg bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                        >
+                                          <Plus className="w-3 h-3" />
+                                          <span>Tambah Warna / Filament</span>
+                                        </button>
+                                      </div>
+
+                                      <div className="space-y-1.5">
+                                        {(item.filamentSlots || []).map((slot, slIdx) => {
+                                          const slotMat = materials.find((m) => m.id === slot.selectedMaterialId);
+                                          const slotDotHex =
+                                            slotMat?.colorHex || slot.customColorHex || "#64748b";
+                                          const slotPpg =
+                                            Number(slot.customPricePerGram) > 0
+                                              ? Number(slot.customPricePerGram)
+                                              : slotMat?.pricePerGram && Number(slotMat.pricePerGram) > 0
+                                              ? Number(slotMat.pricePerGram)
+                                              : 150;
+                                          return (
+                                            <div
+                                              key={slot.id || slIdx}
+                                              className="p-2 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5"
+                                            >
+                                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                                                <div className="sm:col-span-6">
+                                                  <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5 flex items-center gap-1">
+                                                    <span
+                                                      className="w-2.5 h-2.5 rounded-full border border-white/20 inline-block shrink-0"
+                                                      style={{ backgroundColor: slotDotHex }}
+                                                    />
+                                                    <span>Slot Filament #{slIdx + 1}</span>
+                                                  </label>
+                                                  <select
+                                                    value={slot.selectedMaterialId || ""}
+                                                    onChange={(e) => {
+                                                      const mid = e.target.value || null;
+                                                      const mObj = materials.find((m) => m.id === mid);
+                                                      handleUpdateFilamentSlot(itIdx, slIdx, {
+                                                        selectedMaterialId: mid,
+                                                        customMaterialType: mObj?.materialType || slot.customMaterialType || "PLA",
+                                                        customColor: mObj?.color || slot.customColor,
+                                                        customColorHex: mObj?.colorHex || slot.customColorHex,
+                                                      });
+                                                    }}
+                                                    className="w-full px-2 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-700 text-white truncate"
+                                                  >
+                                                    <option value="">-- Kustom Jenis &amp; Warna Filamen --</option>
+                                                    {materials.map((m) => (
+                                                      <option key={m.id} value={m.id}>
+                                                        {m.brand} {m.materialType} • {m.color} (@ Rp {Math.round(m.pricePerGram || 150)}/g)
+                                                      </option>
+                                                    ))}
+                                                  </select>
+                                                </div>
+
+                                                <div className="sm:col-span-3">
+                                                  <label className="block text-[9px] font-bold text-slate-400 uppercase mb-0.5">
+                                                    Berat Pakai (gram)
+                                                  </label>
+                                                  <input
+                                                    type="number"
+                                                    min="0"
+                                                    step="0.5"
+                                                    value={slot.weight ?? ""}
+                                                    onChange={(e) =>
+                                                      handleUpdateFilamentSlot(itIdx, slIdx, {
+                                                        weight: parseNumInput(e.target.value) ?? 0,
+                                                      })
+                                                    }
+                                                    className="w-full px-2 py-1.5 text-xs font-mono rounded-lg bg-slate-950 border border-slate-700 text-white"
+                                                  />
+                                                </div>
+
+                                                <div className="sm:col-span-3 flex items-center justify-between pt-3">
+                                                  <span className="text-[10px] font-mono text-purple-300 font-bold">
+                                                    {formatIDR((Number(slot.weight) || 0) * slotPpg)}
+                                                  </span>
+                                                  {(item.filamentSlots || []).length > 1 && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => handleRemoveFilamentSlot(itIdx, slIdx)}
+                                                      className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                                                      title="Hapus Slot Filament"
+                                                    >
+                                                      <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                  )}
+                                                </div>
+                                              </div>
+
+                                              {!slot.selectedMaterialId && (
+                                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
+                                                  <div className="sm:col-span-3">
+                                                    <select
+                                                      value={slot.customMaterialType || "PLA"}
+                                                      onChange={(e) =>
+                                                        handleUpdateFilamentSlot(itIdx, slIdx, {
+                                                          customMaterialType: e.target.value,
+                                                        })
+                                                      }
+                                                      className="w-full px-2 py-1 text-[11px] rounded-lg bg-slate-950 border border-slate-700 text-white"
+                                                    >
+                                                      <option value="PLA">PLA</option>
+                                                      <option value="PLA+">PLA+</option>
+                                                      <option value="Silk PLA">Silk PLA</option>
+                                                      <option value="PETG">PETG</option>
+                                                      <option value="ABS">ABS</option>
+                                                      <option value="ASA">ASA</option>
+                                                      <option value="TPU">TPU</option>
+                                                      <option value="Nylon">Nylon / CF</option>
+                                                    </select>
+                                                  </div>
+                                                  <div className="sm:col-span-6 flex items-center gap-1.5">
+                                                    <input
+                                                      type="color"
+                                                      value={slot.customColorHex || "#64748b"}
+                                                      onChange={(e) =>
+                                                        handleUpdateFilamentSlot(itIdx, slIdx, {
+                                                          customColorHex: e.target.value,
+                                                        })
+                                                      }
+                                                      className="w-6 h-6 rounded border-0 bg-transparent p-0 cursor-pointer shrink-0"
+                                                    />
+                                                    <input
+                                                      type="text"
+                                                      placeholder="Nama Warna (cth: Merah, Emas)"
+                                                      value={slot.customColor || ""}
+                                                      onChange={(e) =>
+                                                        handleUpdateFilamentSlot(itIdx, slIdx, {
+                                                          customColor: e.target.value,
+                                                        })
+                                                      }
+                                                      className="w-full px-2 py-1 text-[11px] rounded-lg bg-slate-950 border border-slate-700 text-white"
+                                                    />
+                                                  </div>
+                                                  <div className="sm:col-span-3">
+                                                    <input
+                                                      type="number"
+                                                      min="1"
+                                                      placeholder="Rp 150/g"
+                                                      value={slot.customPricePerGram ?? ""}
+                                                      onChange={(e) =>
+                                                        handleUpdateFilamentSlot(itIdx, slIdx, {
+                                                          customPricePerGram: parseNumInput(e.target.value),
+                                                        })
+                                                      }
+                                                      className="w-full px-2 py-1 text-[11px] font-mono rounded-lg bg-slate-950 border border-amber-500/40 text-amber-300"
+                                                    />
+                                                  </div>
+                                                </div>
+                                              )}
+                                            </div>
+                                          );
+                                        })}
                                       </div>
                                     </div>
                                   </div>
                                 )}
 
+                                {/* Sub-Parts List: Banyak Bagian / Part Tambahan dalam 1 Bed Printing yang Sama */}
+                                <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
+                                  <div className="flex items-center justify-between flex-wrap gap-2">
+                                    <div>
+                                      <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wide flex items-center gap-1.5">
+                                        <Layers className="w-3 h-3 text-rose-400" />
+                                        <span>
+                                          Daftar Nama Bagian / Part dalam 1 Bed Ini ({(item.subParts || []).length})
+                                        </span>
+                                      </span>
+                                      <span className="text-[10px] text-slate-500 block">
+                                        {isMulticolor
+                                          ? "Tambahkan 1 atau lebih nama part yang dicetak bersamaan di bed multicolor ini"
+                                          : "Tambahkan nama part tambahan jika mencetak banyak part sekaligus dalam 1 bed dengan filament & warna yg sama"}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAddSubPart(itIdx)}
+                                      className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Plus className="w-3 h-3 text-rose-400" />
+                                      <span>Tambah Nama Bagian / Part</span>
+                                    </button>
+                                  </div>
+
+                                  {(item.subParts || []).length > 0 && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                      {(item.subParts || []).map((sp, spIdx) => (
+                                        <div
+                                          key={sp.id || spIdx}
+                                          className="flex items-center gap-1.5 bg-slate-900 border border-slate-800 rounded-lg px-2 py-1"
+                                        >
+                                          <span className="text-[9px] font-mono text-slate-500 shrink-0">
+                                            {spIdx + 1}.
+                                          </span>
+                                          <input
+                                            type="text"
+                                            placeholder="Cth: Tutup / Klip / Base"
+                                            value={sp.name}
+                                            onChange={(e) =>
+                                              handleUpdateSubPart(itIdx, spIdx, { name: e.target.value })
+                                            }
+                                            className="flex-1 min-w-0 bg-transparent text-xs text-white focus:outline-none placeholder:text-slate-600"
+                                          />
+                                          <input
+                                            type="number"
+                                            min="1"
+                                            title="Jumlah part di bed ini"
+                                            value={sp.qty}
+                                            onChange={(e) =>
+                                              handleUpdateSubPart(itIdx, spIdx, {
+                                                qty: Math.max(1, Number(e.target.value) || 1),
+                                              })
+                                            }
+                                            className="w-12 px-1.5 py-0.5 text-[11px] font-mono text-center rounded bg-slate-950 border border-slate-700 text-amber-300"
+                                          />
+                                          <span className="text-[9px] text-slate-500 shrink-0">pcs</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleRemoveSubPart(itIdx, spIdx)}
+                                            className="text-slate-500 hover:text-rose-400 p-0.5 cursor-pointer"
+                                            title="Hapus Bagian"
+                                          >
+                                            <X className="w-3 h-3" />
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+
                                 {/* Weight, Duration, Qty & Subtotal Row */}
                                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-center bg-slate-950/60 p-2 rounded-xl border border-slate-800/60">
                                   <div>
                                     <span className="text-[9px] text-slate-500 font-bold block uppercase">
-                                      Berat Part (gram)
+                                      {isMulticolor ? "Total Berat Bed (g)" : "Berat Bed/Part (gram)"}
                                     </span>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.5"
-                                      placeholder="0"
-                                      value={item.modelWeight ?? ""}
-                                      onChange={(e) =>
-                                        handleItemChange(itIdx, "modelWeight", parseNumInput(e.target.value))
-                                      }
-                                      className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-900 border border-slate-800 text-white"
-                                    />
+                                    {isMulticolor ? (
+                                      <div className="px-2 py-1 text-xs font-mono font-bold rounded-lg bg-slate-900 border border-purple-500/30 text-purple-300">
+                                        {filSummary.perSetWeight}g ({filSummary.slots.length} slot)
+                                      </div>
+                                    ) : (
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="0.5"
+                                        placeholder="0"
+                                        value={item.modelWeight ?? ""}
+                                        onChange={(e) =>
+                                          handleItemChange(itIdx, "modelWeight", parseNumInput(e.target.value))
+                                        }
+                                        className="w-full px-2 py-1 text-xs font-mono rounded-lg bg-slate-900 border border-slate-800 text-white"
+                                      />
+                                    )}
                                   </div>
 
                                   <div>
                                     <span className="text-[9px] text-slate-500 font-bold block uppercase">
-                                      Durasi Cetak (jam)
+                                      Durasi Cetak 1 Bed (jam)
                                     </span>
                                     <input
                                       type="number"
@@ -3772,7 +4423,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
 
                                   <div>
                                     <span className="text-[9px] text-slate-500 font-bold block uppercase">
-                                      Jumlah (Qty Pcs)
+                                      Qty Set Bed (Pcs)
                                     </span>
                                     <input
                                       type="number"

@@ -72,6 +72,7 @@ import {
   normalizeOrderComponents,
   normalizeOrderPackaging,
   evaluateOrderStockReadiness,
+  compute3DPartFilamentSummary,
 } from "@/lib/flow/order-parts";
 
 // ============================================================================
@@ -1634,15 +1635,63 @@ _Terima kasih telah memesan di GOOCANAN!_`;
     return (
       <div className="space-y-2.5">
         {print3dList.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {print3dList.map((c) => (
-              <span
-                key={c.id}
-                className="text-[10px] font-semibold px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300"
-              >
-                🖨️ {c.name} ({c.qtyPart}x)
-              </span>
-            ))}
+          <div className="space-y-1.5">
+            {print3dList.map((c) => {
+              const filSum = compute3DPartFilamentSummary(c, spools as any);
+              return (
+                <div
+                  key={c.id}
+                  className="text-[10px] px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-200 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-bold">
+                      🖨️ {c.name} ({c.qtyPart}x set bed)
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${
+                        filSum.isMulticolor
+                          ? "bg-purple-500/15 text-purple-200 border-purple-500/30"
+                          : "bg-slate-950 text-slate-300 border-slate-700"
+                      }`}
+                    >
+                      {filSum.isMulticolor
+                        ? `🌈 Multicolor (${filSum.slots.length} warna • ${filSum.perSetWeight}g)`
+                        : `${filSum.summaryLabel} (${filSum.perSetWeight}g)`}
+                    </span>
+                  </div>
+                  {filSum.isMulticolor && (
+                    <div className="flex flex-wrap gap-1">
+                      {filSum.slots.map((sl) => (
+                        <span
+                          key={sl.id}
+                          className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded bg-slate-950 border border-purple-500/30 text-purple-200"
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full inline-block"
+                            style={{ backgroundColor: sl.colorHex }}
+                          />
+                          <span>
+                            {sl.label} ({sl.weight}g)
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {c.subParts && c.subParts.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {c.subParts.map((sp, spIdx) => (
+                        <span
+                          key={sp.id || spIdx}
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300"
+                        >
+                          Bagian: {sp.name} ({sp.qty}x)
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -3289,6 +3338,20 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                       asset: c.selectedAssetId ? assets.find((a) => a.id === c.selectedAssetId) : undefined,
                     }))
                 );
+                const print3dEntries = spkOrders.flatMap((o) =>
+                  normalizeOrderComponents(o.components)
+                    .filter((c) => c.partType !== "non_3d")
+                    .filter(
+                      (c) =>
+                        c.printMode === "multicolor" ||
+                        (Array.isArray(c.subParts) && c.subParts.length > 0)
+                    )
+                    .map((c) => ({
+                      orderNumber: o.orderNumber,
+                      component: c,
+                      summary: compute3DPartFilamentSummary(c, spools as any),
+                    }))
+                );
                 const pkgEntries = spkOrders.flatMap((o) => {
                   const pkg = normalizeOrderPackaging(o.packaging);
                   return PACKAGING_SLOTS.filter((s) => pkg[s.key]?.enabled).map((s) => {
@@ -3303,49 +3366,102 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                   });
                 });
 
-                if (non3dEntries.length === 0 && pkgEntries.length === 0) return null;
+                if (
+                  non3dEntries.length === 0 &&
+                  pkgEntries.length === 0 &&
+                  print3dEntries.length === 0
+                )
+                  return null;
 
                 return (
                   <div className="pt-2 border-t border-slate-200 space-y-2">
-                    <span className="font-bold text-[11px] uppercase tracking-wider text-slate-800 block">
-                      Part Komponen Tambahan &amp; Kemasan (Packing List):
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px]">
-                      {non3dEntries.map((p, i) => (
-                        <div
-                          key={`spk-part-${i}`}
-                          className="flex items-center justify-between gap-2 border border-slate-300 px-2.5 py-1.5 rounded-lg bg-slate-50"
-                        >
-                          <div className="flex items-center gap-2">
-                            <span className="w-3.5 h-3.5 border border-slate-400 rounded inline-block shrink-0" />
-                            <span>
-                              <strong className="text-slate-900">{p.name}</strong> ({p.category})
-                              {printOrderData.isBatch ? ` [#${p.orderNumber}]` : ""}
-                            </span>
-                          </div>
-                          <span className="font-mono font-bold text-slate-900 shrink-0">
-                            {p.qtyTotal} pcs {p.asset ? "✓" : "(Manual)"}
-                          </span>
+                    {print3dEntries.length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="font-bold text-[11px] uppercase tracking-wider text-slate-800 block">
+                          Detail Bed Cetak 3D (Sub-Bagian Part &amp; Multicolor):
+                        </span>
+                        <div className="space-y-1.5 text-[10px]">
+                          {print3dEntries.map((entry, i) => (
+                            <div
+                              key={`spk-3d-${i}`}
+                              className="border border-slate-300 px-2.5 py-2 rounded-lg bg-slate-50 space-y-1"
+                            >
+                              <div className="flex items-center justify-between font-bold text-slate-900">
+                                <span>
+                                  {entry.component.name} ({entry.component.qtyPart}x set)
+                                  {printOrderData.isBatch ? ` [#${entry.orderNumber}]` : ""}
+                                </span>
+                                <span className="font-mono">
+                                  {entry.summary.isMulticolor
+                                    ? `Multicolor (${entry.summary.slots.length} warna • ${entry.summary.perSetWeight}g)`
+                                    : `${entry.summary.summaryLabel} • ${entry.summary.perSetWeight}g`}
+                                </span>
+                              </div>
+                              {entry.component.subParts && entry.component.subParts.length > 0 && (
+                                <div className="text-slate-700">
+                                  <span className="font-semibold">Bagian di Bed: </span>
+                                  {entry.component.subParts
+                                    .map((sp) => `${sp.name} (${sp.qty}x)`)
+                                    .join(", ")}
+                                </div>
+                              )}
+                              {entry.summary.isMulticolor && (
+                                <div className="text-slate-700">
+                                  <span className="font-semibold">Slot Filament: </span>
+                                  {entry.summary.slots
+                                    .map((sl, idx) => `#${idx + 1} ${sl.label} (${sl.weight}g)`)
+                                    .join(" | ")}
+                                </div>
+                              )}
+                            </div>
+                          ))}
                         </div>
-                      ))}
-                      {pkgEntries.map((pk, i) => (
-                        <div
-                          key={`spk-pkg-${i}`}
-                          className="flex items-center justify-between gap-2 border border-slate-300 px-2.5 py-1.5 rounded-lg bg-amber-50/70"
-                        >
-                          <div className="flex items-center gap-2">
-                            <span className="w-3.5 h-3.5 border border-slate-400 rounded inline-block shrink-0" />
-                            <span>
-                              <strong className="text-slate-900">{pk.slotLabel}:</strong> {pk.name}
-                              {printOrderData.isBatch ? ` [#${pk.orderNumber}]` : ""}
-                            </span>
-                          </div>
-                          <span className="font-mono font-bold text-slate-900 shrink-0">
-                            {pk.qty} pcs {pk.asset ? "✓" : "(Manual)"}
-                          </span>
+                      </div>
+                    )}
+
+                    {(non3dEntries.length > 0 || pkgEntries.length > 0) && (
+                      <>
+                        <span className="font-bold text-[11px] uppercase tracking-wider text-slate-800 block">
+                          Part Komponen Tambahan &amp; Kemasan (Packing List):
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px]">
+                          {non3dEntries.map((p, i) => (
+                            <div
+                              key={`spk-part-${i}`}
+                              className="flex items-center justify-between gap-2 border border-slate-300 px-2.5 py-1.5 rounded-lg bg-slate-50"
+                            >
+                              <div className="flex items-center gap-2">
+                                <span className="w-3.5 h-3.5 border border-slate-400 rounded inline-block shrink-0" />
+                                <span>
+                                  <strong className="text-slate-900">{p.name}</strong> ({p.category})
+                                  {printOrderData.isBatch ? ` [#${p.orderNumber}]` : ""}
+                                </span>
+                              </div>
+                              <span className="font-mono font-bold text-slate-900 shrink-0">
+                                {p.qtyTotal} pcs {p.asset ? "✓" : "(Manual)"}
+                              </span>
+                            </div>
+                          ))}
+                          {pkgEntries.map((pk, i) => (
+                            <div
+                              key={`spk-pkg-${i}`}
+                              className="flex items-center justify-between gap-2 border border-slate-300 px-2.5 py-1.5 rounded-lg bg-amber-50/70"
+                            >
+                              <div className="flex items-center gap-2">
+                                <span className="w-3.5 h-3.5 border border-slate-400 rounded inline-block shrink-0" />
+                                <span>
+                                  <strong className="text-slate-900">{pk.slotLabel}:</strong> {pk.name}
+                                  {printOrderData.isBatch ? ` [#${pk.orderNumber}]` : ""}
+                                </span>
+                              </div>
+                              <span className="font-mono font-bold text-slate-900 shrink-0">
+                                {pk.qty} pcs {pk.asset ? "✓" : "(Manual)"}
+                              </span>
+                            </div>
+                          ))}
                         </div>
-                      ))}
-                    </div>
+                      </>
+                    )}
                   </div>
                 );
               })()}
