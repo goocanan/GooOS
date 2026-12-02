@@ -5,8 +5,20 @@ import crypto from "crypto";
 import { blockIfDemo } from "@/lib/demo-guard";
 import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { DEMO_ASSETS } from "@/lib/demo-data";
+import { isPartStockAsset, isPrinterPartStockAsset } from "@/lib/flow/order-parts";
 
 export const dynamic = "force-dynamic";
+
+function matchesAssetCategoryFilter(asset: any, category: string): boolean {
+  const cat = category.toLowerCase();
+  if (cat === "printer_part" || cat === "printer_parts") {
+    return isPrinterPartStockAsset(asset);
+  }
+  if (cat === "component_part" || cat === "component_parts") {
+    return isPartStockAsset(asset);
+  }
+  return Boolean(asset.category && asset.category.toLowerCase() === cat);
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -20,9 +32,7 @@ export async function GET(req: NextRequest) {
     if (access.isDemo) {
       let filtered = [...DEMO_ASSETS];
       if (category && category !== "all") {
-        filtered = filtered.filter(
-          (a) => a.category && a.category.toLowerCase() === category.toLowerCase()
-        );
+        filtered = filtered.filter((a) => matchesAssetCategoryFilter(a, category));
       }
       if (printerId && printerId !== "all") {
         filtered = filtered.filter((a) => a.printerId === printerId);
@@ -72,9 +82,7 @@ export async function GET(req: NextRequest) {
     let filtered = assets;
 
     if (category && category !== "all") {
-      filtered = filtered.filter(
-        (a) => a.category && a.category.toLowerCase() === category.toLowerCase()
-      );
+      filtered = filtered.filter((a) => matchesAssetCategoryFilter(a, category));
     }
 
     if (printerId && printerId !== "all") {
@@ -155,8 +163,22 @@ export async function POST(req: NextRequest) {
     // Determine category mapping for flowTransactions
     let txCategory = "other";
     const rawCat = (body.category || "tool").toLowerCase();
-    if (rawCat === "part") {
-      txCategory = "parts";
+    if (rawCat === "printer_part" || rawCat === "printer_parts") {
+      txCategory = "printer_part";
+    } else if (rawCat === "component_part" || rawCat === "component_parts") {
+      txCategory = "component_part";
+    } else if (rawCat === "part" || rawCat === "parts") {
+      txCategory = isPrinterPartStockAsset({
+        id: newId,
+        name: body.name,
+        category: rawCat,
+        partCategory: body.partCategory || null,
+        quantity: numQty,
+        price: numPrice,
+        printerId: body.printerId || null,
+      })
+        ? "printer_part"
+        : "component_part";
     } else if (rawCat === "tool") {
       txCategory = "tools";
     } else if (rawCat === "packing" || rawCat === "packaging") {

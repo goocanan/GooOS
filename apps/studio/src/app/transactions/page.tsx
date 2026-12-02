@@ -14,6 +14,11 @@ import {
   getFilamentGroupKey,
 } from "@/lib/filament-sku";
 import {
+  COMPONENT_PART_CATEGORIES,
+  PRINTER_PART_CATEGORIES,
+  PACKAGING_CATEGORIES,
+} from "@/lib/flow/order-parts";
+import {
   Plus,
   Trash2,
   Edit2,
@@ -592,7 +597,13 @@ export default function TransactionsLedgerPage() {
       if (typeFilter !== "all" && tx.type !== typeFilter) return false;
 
       // Category filter
-      if (categoryFilter !== "all" && tx.category !== categoryFilter) return false;
+      if (categoryFilter !== "all") {
+        if (categoryFilter === "printer_part" || categoryFilter === "parts") {
+          if (tx.category !== "printer_part" && tx.category !== "parts") return false;
+        } else if (tx.category !== categoryFilter) {
+          return false;
+        }
+      }
 
       // Search
       if (search.trim()) {
@@ -781,15 +792,22 @@ export default function TransactionsLedgerPage() {
         };
       case "packaging":
         return {
-          label: "Packaging",
+          label: "Kemasan (Packaging)",
           icon: <Package className="w-4 h-4 text-yellow-400" />,
           colorClass: "bg-yellow-500/10 text-yellow-400 border-yellow-500/20",
         };
+      case "component_part":
+        return {
+          label: "Part Komponen",
+          icon: <Box className="w-4 h-4 text-cyan-400" />,
+          colorClass: "bg-cyan-500/10 text-cyan-300 border-cyan-500/20",
+        };
+      case "printer_part":
       case "parts":
         return {
-          label: "Spare Parts",
-          icon: <Cpu className="w-4 h-4 text-indigo-400" />,
-          colorClass: "bg-indigo-500/10 text-indigo-400 border-indigo-500/20",
+          label: "3D Printer Part",
+          icon: <Cpu className="w-4 h-4 text-violet-400" />,
+          colorClass: "bg-violet-500/10 text-violet-300 border-violet-500/20",
         };
       default:
         return {
@@ -814,8 +832,13 @@ export default function TransactionsLedgerPage() {
       return;
     }
 
-    if (formData.category === "parts" && !formData.printerId) {
-      alert("Wajib memilih mesin printer untuk transaksi suku cadang (sparepart)!");
+    const isPrinterPartCat =
+      formData.category === "printer_part" || formData.category === "parts";
+    const isComponentPartCat = formData.category === "component_part";
+    const isPackagingCat = formData.category === "packaging";
+
+    if (isPrinterPartCat && !formData.printerId) {
+      alert("Wajib memilih mesin printer untuk transaksi 3D Printer Part!");
       return;
     }
 
@@ -892,11 +915,14 @@ export default function TransactionsLedgerPage() {
         size: formData.size || undefined,
         inventoryId: createdInventoryId || undefined,
         printerId:
-          formData.category === "parts" || formData.category === "printer"
+          isPrinterPartCat || formData.category === "printer"
             ? formData.printerId
             : undefined,
-        partCategory: formData.category === "parts" ? formData.partCategory : undefined,
-        condition: formData.category === "parts" ? formData.condition : undefined,
+        partCategory:
+          isPrinterPartCat || isComponentPartCat || isPackagingCat
+            ? formData.partCategory
+            : undefined,
+        condition: isPrinterPartCat ? formData.condition : undefined,
         orderId: formData.orderId || (editingTx ? editingTx.orderId : undefined),
       };
 
@@ -1287,10 +1313,11 @@ export default function TransactionsLedgerPage() {
               <optgroup label="Pengeluaran">
                 <option value="filament">Filament &amp; Bahan</option>
                 <option value="printer">Printer &amp; Mesin</option>
+                <option value="printer_part">3D Printer Part (Nozzle, Bed Plate, Hotend)</option>
+                <option value="component_part">Part Komponen Produk (Magnet, Gantungan, Baut)</option>
+                <option value="packaging">Kemasan (Packaging)</option>
                 <option value="production_stuff">Perlengkapan Produksi</option>
                 <option value="tools">Alat &amp; Perkakas</option>
-                <option value="parts">Suku Cadang (Parts)</option>
-                <option value="packaging">Kemasan (Packaging)</option>
                 <option value="other">Lain-lain</option>
               </optgroup>
             </select>
@@ -1773,10 +1800,28 @@ export default function TransactionsLedgerPage() {
                   Kategori
                 </label>
                 <select
-                  value={formData.category}
-                  onChange={(e) =>
-                    setFormData((prev) => ({ ...prev, category: e.target.value }))
-                  }
+                  value={formData.category === "parts" ? "printer_part" : formData.category}
+                  onChange={(e) => {
+                    const nextCat = e.target.value;
+                    setFormData((prev) => ({
+                      ...prev,
+                      category: nextCat,
+                      partCategory:
+                        nextCat === "printer_part"
+                          ? PRINTER_PART_CATEGORIES.some((c) => c.value === prev.partCategory)
+                            ? prev.partCategory
+                            : "nozzle"
+                          : nextCat === "component_part"
+                          ? COMPONENT_PART_CATEGORIES.some((c) => c.value === prev.partCategory)
+                            ? prev.partCategory
+                            : "Magnet"
+                          : nextCat === "packaging"
+                          ? PACKAGING_CATEGORIES.some((c) => c.value === prev.partCategory)
+                            ? prev.partCategory
+                            : "cardboard"
+                          : prev.partCategory,
+                    }));
+                  }}
                   className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
                 >
                   {formData.transactionType === "income" ? (
@@ -1790,10 +1835,11 @@ export default function TransactionsLedgerPage() {
                     <>
                       <option value="filament">Filament &amp; Bahan Cetak</option>
                       <option value="printer">Printer 3D &amp; Equipment</option>
+                      <option value="printer_part">3D Printer Part (Nozzle, Bed Plate, Hotend, Belt)</option>
+                      <option value="component_part">Part Komponen Produk (Magnet, Gantungan, Baut)</option>
+                      <option value="packaging">Kemasan (Cardboard, Bubblewrap, Mail Wrap)</option>
                       <option value="production_stuff">Perlengkapan Produksi</option>
                       <option value="tools">Alat &amp; Perkakas</option>
-                      <option value="parts">Suku Cadang (Parts / Nozzle)</option>
-                      <option value="packaging">Kemasan (Packaging / Box)</option>
                       <option value="other">Pengeluaran Lainnya</option>
                     </>
                   )}
@@ -2149,16 +2195,16 @@ export default function TransactionsLedgerPage() {
                 </div>
               )}
 
-              {/* Specialized Parts / Sparepart Fields */}
-              {formData.category === "parts" && (
-                <div className="bg-slate-950/80 p-4 rounded-2xl border border-rose-500/40 space-y-3">
+              {/* Specialized 3D Printer Part Fields */}
+              {(formData.category === "printer_part" || formData.category === "parts") && (
+                <div className="bg-slate-950/80 p-4 rounded-2xl border border-violet-500/40 space-y-3">
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-rose-400">
-                      <Wrench className="w-3.5 h-3.5" />
-                      <span>Spesifikasi Suku Cadang (Wajib Pilih Mesin)</span>
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-violet-300">
+                      <Cpu className="w-3.5 h-3.5" />
+                      <span>Spesifikasi 3D Printer Part (Wajib Pilih Mesin)</span>
                     </div>
-                    <span className="text-[10px] font-mono text-rose-300 bg-rose-500/20 px-2 py-0.5 rounded border border-rose-500/30">
-                      Sinkron ke Fleet
+                    <span className="text-[10px] font-mono text-violet-300 bg-violet-500/20 px-2 py-0.5 rounded border border-violet-500/30">
+                      Sinkron ke Fleet &amp; Inventori
                     </span>
                   </div>
 
@@ -2172,7 +2218,7 @@ export default function TransactionsLedgerPage() {
                         setFormData((prev) => ({ ...prev, printerId: e.target.value }))
                       }
                       required
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
                     >
                       <option value="">-- Pilih Mesin Printer Terkait --</option>
                       {printersList.map((p) => (
@@ -2182,29 +2228,27 @@ export default function TransactionsLedgerPage() {
                       ))}
                     </select>
                     <p className="text-[10px] text-slate-400 mt-1">
-                      Sparepart ini akan langsung masuk ke inventaris armada printer yang dipilih.
+                      3D Printer Part ini akan masuk ke inventaris armada printer &amp; kategori 3D Printer Part.
                     </p>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-[10px] text-slate-300 font-bold mb-1">
-                        Kelompok Sparepart <span className="text-rose-400">*</span>
+                        Jenis 3D Printer Part <span className="text-rose-400">*</span>
                       </label>
                       <select
                         value={formData.partCategory}
                         onChange={(e) =>
                           setFormData((prev) => ({ ...prev, partCategory: e.target.value }))
                         }
-                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-rose-500"
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-violet-500"
                       >
-                        <option value="bed_sheet">Bed Sheet / Build Plate</option>
-                        <option value="nozzle">Nozzle / Hotend Tip</option>
-                        <option value="hotend_extruder">Hotend, Extruder, Heatbreak &amp; Sock</option>
-                        <option value="belts_motion">Belt, Pulley &amp; Linear Rods</option>
-                        <option value="electronics">Elektronik, Fans &amp; Stepper</option>
-                        <option value="lubricant_consumable">Pelumas &amp; Consumables Mesin</option>
-                        <option value="other">Aksesoris &amp; Suku Cadang Lain</option>
+                        {PRINTER_PART_CATEGORIES.map((cat) => (
+                          <option key={cat.value} value={cat.value}>
+                            {cat.label}
+                          </option>
+                        ))}
                       </select>
                     </div>
                     <div>
@@ -2216,12 +2260,110 @@ export default function TransactionsLedgerPage() {
                         onChange={(e) =>
                           setFormData((prev) => ({ ...prev, condition: e.target.value }))
                         }
-                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-rose-500"
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-violet-500"
                       >
                         <option value="new">Baru (Stok Cadangan)</option>
                         <option value="in_use">Langsung Terpasang</option>
                         <option value="backup">Backup Darurat</option>
                       </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Specialized Component Part (Produk) Fields */}
+              {formData.category === "component_part" && (
+                <div className="bg-slate-950/80 p-4 rounded-2xl border border-cyan-500/40 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
+                      <Box className="w-3.5 h-3.5" />
+                      <span>Spesifikasi Part Komponen Produk</span>
+                    </div>
+                    <span className="text-[10px] font-mono text-cyan-300 bg-cyan-500/20 px-2 py-0.5 rounded border border-cyan-500/30">
+                      Sinkron ke Stok Katalog &amp; Order
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] text-slate-300 font-bold mb-1">
+                        Jenis Part Komponen <span className="text-rose-400">*</span>
+                      </label>
+                      <select
+                        value={formData.partCategory}
+                        onChange={(e) =>
+                          setFormData((prev) => ({ ...prev, partCategory: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-cyan-500"
+                      >
+                        {COMPONENT_PART_CATEGORIES.map((cat) => (
+                          <option key={cat.value} value={cat.value}>
+                            {cat.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-300 font-bold mb-1">
+                        Ukuran / Spesifikasi
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Misal: 5x2mm, N52, 25mm"
+                        value={formData.size}
+                        onChange={(e) =>
+                          setFormData((prev) => ({ ...prev, size: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-cyan-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Specialized Packaging Fields */}
+              {formData.category === "packaging" && (
+                <div className="bg-slate-950/80 p-4 rounded-2xl border border-amber-500/40 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-300">
+                      <Package className="w-3.5 h-3.5" />
+                      <span>Spesifikasi Kemasan Pengiriman</span>
+                    </div>
+                    <span className="text-[10px] font-mono text-amber-300 bg-amber-500/20 px-2 py-0.5 rounded border border-amber-500/30">
+                      Sinkron ke Stok Packaging
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] text-slate-300 font-bold mb-1">
+                        Jenis Kemasan
+                      </label>
+                      <select
+                        value={formData.partCategory}
+                        onChange={(e) =>
+                          setFormData((prev) => ({ ...prev, partCategory: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-amber-500"
+                      >
+                        {PACKAGING_CATEGORIES.map((cat) => (
+                          <option key={cat.value} value={cat.value}>
+                            {cat.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-300 font-bold mb-1">
+                        Ukuran / Dimensi
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Misal: 20x15x10cm, 30x50"
+                        value={formData.size}
+                        onChange={(e) =>
+                          setFormData((prev) => ({ ...prev, size: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-amber-500"
+                      />
                     </div>
                   </div>
                 </div>

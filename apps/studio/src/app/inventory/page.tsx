@@ -14,6 +14,14 @@ import {
   COMMON_FILAMENT_COLORS,
 } from "@/lib/filament-sku";
 import {
+  COMPONENT_PART_CATEGORIES,
+  PRINTER_PART_CATEGORIES,
+  PACKAGING_CATEGORIES,
+  isPartStockAsset,
+  isPrinterPartStockAsset,
+  isPackagingStockAsset,
+} from "@/lib/flow/order-parts";
+import {
   Plus,
   Search,
   Boxes,
@@ -198,6 +206,7 @@ interface AssetItem {
   name: string;
   category: string;
   partCategory?: string | null;
+  printerId?: string | null;
   quantity: number;
   price: number;
   notes: string | null;
@@ -502,12 +511,16 @@ export default function InventoryPage() {
   });
   const [syncFilamentTx, setSyncFilamentTx] = useState(true);
 
-  // Packaging & Component Part Form
-  const [assetTypeFilter, setAssetTypeFilter] = useState<"all" | "packing" | "part">("all");
+  // Packaging, Component Part & 3D Printer Part Form
+  const [printersList, setPrintersList] = useState<Array<{ id: string; name: string; model: string }>>([]);
+  const [assetTypeFilter, setAssetTypeFilter] = useState<
+    "all" | "packing" | "component_part" | "printer_part"
+  >("all");
   const [packagingForm, setPackagingForm] = useState({
     name: "",
-    category: "packing" as "packing" | "part" | "production",
+    category: "packing" as "packing" | "component_part" | "printer_part" | "production",
     partCategory: "cardboard",
+    printerId: "",
     size: "",
     quantity: "20",
     price: "1500",
@@ -528,15 +541,20 @@ export default function InventoryPage() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [invRes, astRes] = await Promise.all([
+      const [invRes, astRes, prtRes] = await Promise.all([
         fetch("/api/flow/inventory"),
         fetch("/api/flow/assets"),
+        fetch("/api/flow/printers"),
       ]);
-      const invJson = await invRes.json();
-      const astJson = await astRes.json();
+      const [invJson, astJson, prtJson] = await Promise.all([
+        invRes.json(),
+        astRes.json(),
+        prtRes.json(),
+      ]);
 
       if (invJson.success) setItems(invJson.data);
       if (astJson.success) setAssets(astJson.data);
+      if (prtJson.success) setPrintersList(prtJson.data || []);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -722,25 +740,23 @@ export default function InventoryPage() {
   }, [groupedFilaments]);
 
   const packagingAssets = useMemo(() => {
-    return assets.filter((a) => {
-      const cat = (a.category || "").toLowerCase();
-      return (
-        cat === "packing" ||
-        cat === "packaging" ||
-        cat === "part" ||
-        cat === "parts" ||
-        cat === "production"
-      );
-    });
+    return assets.filter(
+      (a) =>
+        isPackagingStockAsset(a) ||
+        isPartStockAsset(a) ||
+        isPrinterPartStockAsset(a)
+    );
   }, [assets]);
 
   const filteredAssets = useMemo(() => {
     return packagingAssets.filter((a) => {
-      const cat = (a.category || "").toLowerCase();
-      if (assetTypeFilter === "packing" && !["packing", "packaging", "production"].includes(cat)) {
+      if (assetTypeFilter === "packing" && !isPackagingStockAsset(a)) {
         return false;
       }
-      if (assetTypeFilter === "part" && !["part", "parts"].includes(cat)) {
+      if (assetTypeFilter === "component_part" && !isPartStockAsset(a)) {
+        return false;
+      }
+      if (assetTypeFilter === "printer_part" && !isPrinterPartStockAsset(a)) {
         return false;
       }
       return (
@@ -873,6 +889,10 @@ export default function InventoryPage() {
         name: packagingForm.name,
         category: packagingForm.category,
         partCategory: packagingForm.partCategory || null,
+        printerId:
+          packagingForm.category === "printer_part" && packagingForm.printerId
+            ? packagingForm.printerId
+            : null,
         size: packagingForm.size || null,
         quantity: numQty,
         price: numPrice,
@@ -2122,13 +2142,18 @@ export default function InventoryPage() {
                 <div className="flex flex-wrap items-center gap-1.5">
                   {[
                     { id: "all", label: "Semua" },
-                    { id: "packing", label: "Kemasan (Cardboard / Bubble / Mail Wrap)" },
-                    { id: "part", label: "Part Komponen (Magnet / Gantungan / Dll)" },
+                    { id: "packing", label: "Kemasan" },
+                    { id: "component_part", label: "Part Komponen Produk" },
+                    { id: "printer_part", label: "3D Printer Part" },
                   ].map((f) => (
                     <button
                       key={f.id}
                       type="button"
-                      onClick={() => setAssetTypeFilter(f.id as "all" | "packing" | "part")}
+                      onClick={() =>
+                        setAssetTypeFilter(
+                          f.id as "all" | "packing" | "component_part" | "printer_part"
+                        )
+                      }
                       className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all ${
                         assetTypeFilter === f.id
                           ? "bg-rose-600 text-white"
@@ -2160,30 +2185,51 @@ export default function InventoryPage() {
                     {filteredAssets.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="py-10 text-center text-slate-500">
-                          Belum ada stok kemasan / part komponen. Klik &quot;+ Kemasan / Part&quot; untuk menambahkan.
+                          Belum ada stok kemasan / part komponen / 3D printer part. Klik &quot;+ Kemasan / Part&quot; untuk menambahkan.
                         </td>
                       </tr>
                     ) : (
                       filteredAssets.map((asset) => {
-                        const isPart = (asset.category || "").toLowerCase() === "part";
+                        const isPrinterPart = isPrinterPartStockAsset(asset);
+                        const isComponentPart = !isPrinterPart && isPartStockAsset(asset);
+                        const linkedPrinter = asset.printerId
+                          ? printersList.find((p) => p.id === asset.printerId)
+                          : undefined;
+                        const subCatLabel =
+                          PRINTER_PART_CATEGORIES.find((c) => c.value === asset.partCategory)?.label ||
+                          PACKAGING_CATEGORIES.find((c) => c.value === asset.partCategory)?.label ||
+                          asset.partCategory;
                         const isOut = (asset.quantity || 0) <= 0;
                         return (
                           <tr key={asset.id} className="hover:bg-slate-800/40 transition-colors">
-                            <td className="py-3 px-4 font-bold text-white">{asset.name}</td>
+                            <td className="py-3 px-4">
+                              <div className="font-bold text-white">{asset.name}</div>
+                              {linkedPrinter && (
+                                <div className="text-[10px] text-violet-300 mt-0.5">
+                                  🖨️ {linkedPrinter.name}
+                                </div>
+                              )}
+                            </td>
                             <td className="py-3 px-4">
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span
                                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                                    isPart
+                                    isPrinterPart
+                                      ? "bg-violet-500/15 text-violet-300 border border-violet-500/30"
+                                      : isComponentPart
                                       ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
                                       : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
                                   }`}
                                 >
-                                  {isPart ? "Part Komponen" : "Kemasan"}
+                                  {isPrinterPart
+                                    ? "3D Printer Part"
+                                    : isComponentPart
+                                    ? "Part Komponen"
+                                    : "Kemasan"}
                                 </span>
-                                {asset.partCategory && (
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-300 capitalize">
-                                    {asset.partCategory}
+                                {subCatLabel && (
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-300">
+                                    {subCatLabel}
                                   </span>
                                 )}
                               </div>
@@ -2570,9 +2616,9 @@ export default function InventoryPage() {
                   <Boxes className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-black text-base text-white">Tambah Stok Kemasan &amp; Part Komponen</h3>
+                  <h3 className="font-black text-base text-white">Tambah Stok Kemasan, Part Komponen &amp; 3D Printer Part</h3>
                   <p className="text-[11px] text-slate-400">
-                    Pencatatan kardus, bubblewrap, mail wrap, magnet, gantungan kunci &amp; otomatis masuk Buku Kas
+                    Kelola stok kemasan, part komponen produk (magnet/gantungan), dan suku cadang 3D printer (nozzle/PEI/hotend)
                   </p>
                 </div>
               </div>
@@ -2593,29 +2639,36 @@ export default function InventoryPage() {
                   <select
                     value={packagingForm.category}
                     onChange={(e) => {
-                      const cat = e.target.value as "packing" | "part" | "production";
+                      const cat = e.target.value as
+                        | "packing"
+                        | "component_part"
+                        | "printer_part"
+                        | "production";
                       setPackagingForm((prev) => ({
                         ...prev,
                         category: cat,
                         partCategory:
                           cat === "packing"
                             ? "cardboard"
-                            : cat === "part"
+                            : cat === "component_part"
                             ? "Magnet"
-                            : "production",
+                            : cat === "printer_part"
+                            ? "nozzle"
+                            : "other",
                       }));
                     }}
                     className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                   >
                     <option value="packing">Kemasan (Cardboard, Bubblewrap, Mail Wrap)</option>
-                    <option value="part">Part Komponen Produk (Magnet, Gantungan, Baut)</option>
+                    <option value="component_part">Part Komponen Produk (Magnet, Gantungan, Baut)</option>
+                    <option value="printer_part">3D Printer Part (Nozzle, Bed Plate, Hotend, Belt)</option>
                     <option value="production">Perlengkapan Produksi Lain</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                    Jenis / Sub-Kategori
+                    Jenis / Sub-Kategori Item
                   </label>
                   <select
                     value={packagingForm.partCategory}
@@ -2624,28 +2677,48 @@ export default function InventoryPage() {
                     }
                     className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                   >
-                    {packagingForm.category === "part" ? (
-                      <>
-                        <option value="Magnet">Magnet</option>
-                        <option value="Gantungan Kunci">Gantungan Kunci</option>
-                        <option value="Baut & Mur">Baut &amp; Mur</option>
-                        <option value="Per / Pegas">Per / Pegas</option>
-                        <option value="Engsel / Pin">Engsel / Pin</option>
-                        <option value="Elektronik / LED">Elektronik / LED</option>
-                        <option value="Lem / Stiker">Lem / Stiker</option>
-                        <option value="Lainnya">Lainnya</option>
-                      </>
-                    ) : (
-                      <>
-                        <option value="cardboard">Cardboard / Kardus Box</option>
-                        <option value="bubblewrap">Bubblewrap</option>
-                        <option value="mailwrap">Mail Wrap / Polymailer</option>
-                        <option value="other">Kemasan / Perlengkapan Lainnya</option>
-                      </>
-                    )}
+                    {packagingForm.category === "component_part"
+                      ? COMPONENT_PART_CATEGORIES.map((c) => (
+                          <option key={c.value} value={c.value}>
+                            {c.label}
+                          </option>
+                        ))
+                      : packagingForm.category === "printer_part"
+                      ? PRINTER_PART_CATEGORIES.map((c) => (
+                          <option key={c.value} value={c.value}>
+                            {c.label}
+                          </option>
+                        ))
+                      : PACKAGING_CATEGORIES.map((c) => (
+                          <option key={c.value} value={c.value}>
+                            {c.label}
+                          </option>
+                        ))}
                   </select>
                 </div>
               </div>
+
+              {packagingForm.category === "printer_part" && (
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                    Untuk Mesin 3D Printer (Opsional)
+                  </label>
+                  <select
+                    value={packagingForm.printerId}
+                    onChange={(e) =>
+                      setPackagingForm((prev) => ({ ...prev, printerId: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
+                  >
+                    <option value="">-- Umum / Semua Mesin 3D Printer --</option>
+                    {printersList.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.model})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
@@ -2654,8 +2727,10 @@ export default function InventoryPage() {
                 <input
                   type="text"
                   placeholder={
-                    packagingForm.category === "part"
+                    packagingForm.category === "component_part"
                       ? "Contoh: Magnet Neodymium N52, Ring Gantungan Kunci"
+                      : packagingForm.category === "printer_part"
+                      ? "Contoh: Hardened Steel Nozzle 0.4mm, Textured PEI Plate"
                       : "Contoh: Cardboard 20X15X10, Bubblewrap 30cm, Mail Wrap 30X50"
                   }
                   value={packagingForm.name}

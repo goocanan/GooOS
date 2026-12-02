@@ -5,6 +5,7 @@ import crypto from "crypto";
 import { blockIfDemo } from "@/lib/demo-guard";
 import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { DEMO_PRINTERS } from "@/lib/demo-data";
+import { isPrinterPartStockAsset } from "@/lib/flow/order-parts";
 
 export const dynamic = "force-dynamic";
 
@@ -46,10 +47,10 @@ export async function GET(req: NextRequest) {
           .from(schema.flowAssets)
           .where(eq(schema.flowAssets.userId, access.userId!)));
 
-    // Group assets by printer
+    // Group printer sparepart assets by printer (strictly separated from product component parts)
     const enrichedPrinters = printers.map((p) => {
       const printerParts = assets.filter((a) => {
-        if (a.category !== "part") return false;
+        if (!isPrinterPartStockAsset(a as any)) return false;
         if (a.printerId === p.id) return true;
         // fallback matching by printer name in part name
         if (!a.printerId && p.name) {
@@ -86,9 +87,9 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    // Also get general parts (not tied to a specific printer)
+    // Also get general printer parts (not tied to a specific printer)
     const generalParts = assets.filter((a) => {
-      if (a.category !== "part") return false;
+      if (!isPrinterPartStockAsset(a as any)) return false;
       const matched = printers.some((p) => {
         if (a.printerId === p.id) return true;
         const pNameLower = p.name.toLowerCase();
@@ -102,7 +103,7 @@ export async function GET(req: NextRequest) {
 
     const fleetPurchaseValue = printers.reduce((acc, p) => acc + (p.purchasePrice || 0), 0);
     const totalPartsValue = assets
-      .filter((a) => a.category === "part")
+      .filter((a) => isPrinterPartStockAsset(a as any))
       .reduce((acc, a) => acc + (a.price || 0) * (a.quantity || 1), 0);
 
     return NextResponse.json({

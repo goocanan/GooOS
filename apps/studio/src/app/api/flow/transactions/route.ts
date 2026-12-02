@@ -172,17 +172,17 @@ export async function POST(req: NextRequest) {
       })
       .returning();
 
-    // Auto-sync into flowAssets if category is parts or tools
+    // Auto-sync into flowAssets based on category (3D Printer Part, Component Part, Tool, Packaging)
     if (txType === "expense") {
       const unitPrice = numQty > 0 ? numAmount / numQty : numAmount;
-      if (body.category === "parts") {
+      if (body.category === "parts" || body.category === "printer_part") {
         await db.insert(schema.flowAssets).values({
           id: crypto.randomUUID(),
           workspaceId,
           userId,
           name: body.description,
-          category: "part",
-          partCategory: body.partCategory || "other",
+          category: "printer_part",
+          partCategory: body.partCategory || "other_printer_part",
           printerId: body.printerId || null,
           condition: body.condition || "new",
           quantity: numQty,
@@ -190,7 +190,27 @@ export async function POST(req: NextRequest) {
           price: unitPrice,
           purchaseDate: dateVal,
           productLink: body.productLink || null,
-          notes: `Dari transaksi: ${body.description}`,
+          notes: `Dari transaksi 3D Printer Part: ${body.description}`,
+          transactionId: newTxId,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+      } else if (body.category === "component_part" || body.category === "component_parts") {
+        await db.insert(schema.flowAssets).values({
+          id: crypto.randomUUID(),
+          workspaceId,
+          userId,
+          name: body.description,
+          category: "component_part",
+          partCategory: body.partCategory || "Lainnya",
+          condition: "new",
+          quantity: numQty,
+          initialQuantity: numQty,
+          price: unitPrice,
+          size: body.size || null,
+          purchaseDate: dateVal,
+          productLink: body.productLink || null,
+          notes: `Dari transaksi Part Komponen: ${body.description}`,
           transactionId: newTxId,
           createdAt: new Date(),
           updatedAt: new Date(),

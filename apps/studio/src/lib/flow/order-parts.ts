@@ -98,9 +98,68 @@ export const PACKAGING_SLOTS: {
   },
 ];
 
-export function isPartStockAsset(asset: FlowAssetItem): boolean {
+export const COMPONENT_PART_CATEGORIES: { value: string; label: string }[] = [
+  { value: "Magnet", label: "Magnet" },
+  { value: "Gantungan Kunci", label: "Gantungan Kunci" },
+  { value: "Baut & Mur", label: "Baut & Mur" },
+  { value: "Per / Pegas", label: "Per / Pegas" },
+  { value: "Engsel / Pin", label: "Engsel / Pin" },
+  { value: "Elektronik / LED", label: "Elektronik / LED (Produk)" },
+  { value: "Lem / Stiker", label: "Lem / Stiker" },
+  { value: "Lainnya", label: "Part Komponen Lainnya" },
+];
+
+export const PRINTER_PART_CATEGORIES: { value: string; label: string }[] = [
+  { value: "nozzle", label: "Nozzle & Tip" },
+  { value: "bed_sheet", label: "Bed Sheet / PEI Build Plate" },
+  { value: "hotend_extruder", label: "Hotend, Extruder & Heatbreak" },
+  { value: "belts_motion", label: "Belt, Pulley, Bearing & Linear Rod" },
+  { value: "electronics", label: "Elektronik, Fans, Sensor & Stepper" },
+  { value: "lubricant_consumable", label: "Pelumas & Consumables Mesin" },
+  { value: "other_printer_part", label: "3D Printer Part Lainnya" },
+];
+
+export const PACKAGING_CATEGORIES: { value: string; label: string }[] = [
+  { value: "cardboard", label: "Cardboard / Kardus Box" },
+  { value: "bubblewrap", label: "Bubblewrap" },
+  { value: "mailwrap", label: "Mail Wrap / Polymailer" },
+  { value: "other", label: "Kemasan / Perlengkapan Lainnya" },
+];
+
+const PRINTER_PART_SUBCAT_SET = new Set([
+  "nozzle",
+  "bed_sheet",
+  "buildplate",
+  "hotend_extruder",
+  "belts_motion",
+  "electronics",
+  "lubricant_consumable",
+  "other_printer_part",
+]);
+
+export function isPrinterPartStockAsset(
+  asset: FlowAssetItem & { printerId?: string | null }
+): boolean {
   const cat = (asset.category || "").toLowerCase();
-  return cat === "part" || cat === "parts";
+  if (cat === "printer_part" || cat === "printer_parts") return true;
+  // Backward compatibility untuk data lama kategori "part" yang merupakan suku cadang printer
+  if (cat === "part" || cat === "parts") {
+    if (asset.printerId) return true;
+    const pCat = (asset.partCategory || "").toLowerCase();
+    return PRINTER_PART_SUBCAT_SET.has(pCat);
+  }
+  return false;
+}
+
+export function isPartStockAsset(
+  asset: FlowAssetItem & { printerId?: string | null }
+): boolean {
+  const cat = (asset.category || "").toLowerCase();
+  if (cat === "component_part" || cat === "component_parts") return true;
+  if (cat === "part" || cat === "parts") {
+    return !isPrinterPartStockAsset(asset);
+  }
+  return false;
 }
 
 export function isPackagingStockAsset(asset: FlowAssetItem): boolean {

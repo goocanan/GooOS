@@ -116,6 +116,7 @@ function formatAge(dateStr?: string | Date | null): string {
 function getPartCategoryMeta(cat?: string | null) {
   switch (cat) {
     case "bed_sheet":
+    case "buildplate":
       return { label: "Bed Sheet / Build Plate", icon: Disc, color: "text-amber-400 bg-amber-500/10 border-amber-500/20" };
     case "nozzle":
       return { label: "Nozzle & Tip", icon: Flame, color: "text-rose-400 bg-rose-500/10 border-rose-500/20" };
@@ -369,7 +370,7 @@ export default function PrintersFleetPage() {
     try {
       const payload = {
         name: partForm.name,
-        category: partForm.type === "part" ? "part" : "tool",
+        category: partForm.type === "part" ? "printer_part" : "tool",
         partCategory: partForm.type === "part" ? partForm.partCategory : undefined,
         printerId: partForm.type === "part" ? partForm.printerId : undefined,
         condition: partForm.condition,
@@ -1429,7 +1430,7 @@ export default function PrintersFleetPage() {
                       <option value="belts_motion">Belt &amp; Linear Rods</option>
                       <option value="electronics">Elektronik &amp; Kipas</option>
                       <option value="lubricant_consumable">Pelumas / Consumable</option>
-                      <option value="other">Lainnya</option>
+                      <option value="other_printer_part">3D Printer Part Lainnya</option>
                     </select>
                   </div>
                 </div>
