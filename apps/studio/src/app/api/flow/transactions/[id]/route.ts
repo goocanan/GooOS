@@ -5,6 +5,11 @@ import { blockIfDemo } from "@/lib/demo-guard";
 import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { DEMO_TRANSACTIONS } from "@/lib/demo-data";
 import { mapTxCategoryToAssetCategory } from "@/lib/flow/order-parts";
+import {
+  calculateInvoicePricingBreakdown,
+  deriveInvoiceCategory,
+  deriveInvoiceDescription,
+} from "@/lib/flow/invoice-transactions";
 
 export const dynamic = "force-dynamic";
 
@@ -92,6 +97,37 @@ export async function PATCH(
     if (body.partCategory !== undefined) updateData.partCategory = body.partCategory;
     if (body.orderId !== undefined) updateData.orderId = body.orderId;
     if (body.batchId !== undefined) updateData.batchId = body.batchId;
+    if (body.invoiceNumber !== undefined) updateData.invoiceNumber = body.invoiceNumber;
+    if (body.marketplaceSource !== undefined) updateData.marketplaceSource = body.marketplaceSource;
+
+    const hasInvoiceItems =
+      Array.isArray(body.invoiceItems) && body.invoiceItems.length > 0;
+    let computedBreakdown: ReturnType<typeof calculateInvoicePricingBreakdown> | null = null;
+
+    if (hasInvoiceItems) {
+      computedBreakdown = calculateInvoicePricingBreakdown(
+        body.invoiceItems,
+        body.shippingCost,
+        body.totalPaid ?? body.amount
+      );
+      updateData.amount = computedBreakdown.totalPaid;
+      updateData.originalAmount = computedBreakdown.originalTotal;
+      updateData.shippingCost = computedBreakdown.shippingCost;
+      updateData.subtotalAfterShipping = computedBreakdown.subtotalAfterShipping;
+      updateData.discountAmount = computedBreakdown.discountTotal;
+      updateData.invoiceItems = computedBreakdown.items;
+      updateData.quantity = computedBreakdown.items.reduce(
+        (sum, it) => sum + it.quantity,
+        0
+      );
+      updateData.category = deriveInvoiceCategory(computedBreakdown.items);
+      updateData.description = deriveInvoiceDescription(
+        body.description,
+        body.marketplaceSource,
+        body.invoiceNumber,
+        computedBreakdown.items
+      );
+    }
 
     const updated = await db.transaction(async (tx) => {
       const [row] = await tx
@@ -102,7 +138,33 @@ export async function PATCH(
 
       if (!row) return null;
 
-      // Two-way sync: if category / partCategory / size / printerId changes on transaction, sync linked inventory asset(s)
+      if (computedBreakdown) {
+        // Keep linked stock prices at ORIGINAL unitPrice when editing invoice items
+        for (const item of computedBreakdown.items) {
+          if (item.assetId) {
+            const nextAssetCat = mapTxCategoryToAssetCategory(item.category);
+            const assetPatch: Record<string, any> = {
+              name: item.description,
+              price: item.unitPrice,
+              quantity: item.quantity,
+              updatedAt: new Date(),
+            };
+            if (nextAssetCat) assetPatch.category = nextAssetCat;
+            if (item.partCategory !== undefined) assetPatch.partCategory = item.partCategory;
+            if (item.printerId !== undefined) assetPatch.printerId = item.printerId;
+            if (item.size !== undefined) assetPatch.size = item.size;
+            if (item.productLink !== undefined) assetPatch.productLink = item.productLink;
+
+            await tx
+              .update(schema.flowAssets)
+              .set(assetPatch)
+              .where(eq(schema.flowAssets.id, item.assetId));
+          }
+        }
+        return row;
+      }
+
+      // Two-way sync: if category / partCategory / size / printerId changes on single-item transaction, sync linked inventory asset(s)
       const nextAssetCat =
         body.category !== undefined ? mapTxCategoryToAssetCategory(row.category) : null;
       const shouldSyncAsset =

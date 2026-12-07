@@ -42,7 +42,19 @@ import {
   AlertCircle,
   Clock,
   Sparkles,
+  Tag,
+  Truck,
 } from "lucide-react";
+import { MarketplaceSavingsCard } from "@/components/transactions/MarketplaceSavingsCard";
+import {
+  InvoiceItemsEditor,
+  createEmptyInvoiceItem,
+  type InvoiceItemDraft,
+} from "@/components/transactions/InvoiceItemsEditor";
+import {
+  MARKETPLACE_SOURCES,
+  getMarketplaceSourceLabel,
+} from "@/lib/flow/invoice-transactions";
 
 interface Transaction {
   id: string;
@@ -61,6 +73,13 @@ interface Transaction {
   colorHex?: string | null;
   materialType?: string | null;
   size?: string | null;
+  invoiceNumber?: string | null;
+  marketplaceSource?: string | null;
+  originalAmount?: number | null;
+  shippingCost?: number | null;
+  subtotalAfterShipping?: number | null;
+  discountAmount?: number | null;
+  invoiceItems?: any[] | null;
 }
 
 interface Summary {
@@ -432,6 +451,18 @@ export default function TransactionsLedgerPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState("");
+  const [showDiscountedOnly, setShowDiscountedOnly] = useState(false);
+
+  // Invoice Meta & Multi-Item state
+  const [invoiceMeta, setInvoiceMeta] = useState({
+    marketplaceSource: "shopee",
+    invoiceNumber: "",
+    shippingCost: "0",
+    totalPaid: "",
+  });
+  const [invoiceItems, setInvoiceItems] = useState<InvoiceItemDraft[]>(() => [
+    createEmptyInvoiceItem("filament"),
+  ]);
 
   // Form Data state for Add / Edit
   const [formData, setFormData] = useState({
@@ -539,56 +570,6 @@ export default function TransactionsLedgerPage() {
     return generated;
   }, [timeRange]);
 
-  // Auto-generate description for specialized categories in form
-  useEffect(() => {
-    if (editingTx) return;
-
-    const isFilament =
-      formData.category === "filament" || formData.transactionType === "restock";
-    const isPrinter = formData.category === "printer";
-    const isPackaging = formData.category === "packaging";
-
-    if (isFilament) {
-      const parts: string[] = [];
-      if (formData.transactionType === "restock") parts.push("Restock:");
-      if (formData.brand) parts.push(formData.brand);
-      if (formData.materialType) parts.push(formData.materialType);
-      if (formData.color) parts.push(formData.color);
-
-      if (parts.length > 0) {
-        setFormData((prev) => ({ ...prev, description: parts.join(" ") }));
-      }
-    } else if (isPrinter) {
-      const parts: string[] = [];
-      if (formData.brand) parts.push(formData.brand);
-      if (formData.model) parts.push(formData.model);
-
-      if (parts.length > 0) {
-        let finalDesc = parts.join(" ");
-        if (parseInt(formData.quantity) > 1) {
-          finalDesc += ` (x${formData.quantity})`;
-        }
-        setFormData((prev) => ({ ...prev, description: finalDesc }));
-      }
-    } else if (isPackaging) {
-      const parts: string[] = [];
-      if (formData.size) parts.push(formData.size);
-      if (parts.length > 0) {
-        setFormData((prev) => ({ ...prev, description: `Packaging: ${parts.join(" ")}` }));
-      }
-    }
-  }, [
-    formData.brand,
-    formData.model,
-    formData.materialType,
-    formData.color,
-    formData.category,
-    formData.transactionType,
-    formData.size,
-    formData.quantity,
-    editingTx,
-  ]);
-
   // Filter transactions
   const filteredTransactions = useMemo(() => {
     const now = new Date();
@@ -596,13 +577,24 @@ export default function TransactionsLedgerPage() {
       // Type filter
       if (typeFilter !== "all" && tx.type !== typeFilter) return false;
 
-      // Category filter
+      // Category filter (supports multi-item invoices containing mixed categories)
       if (categoryFilter !== "all") {
-        if (categoryFilter === "printer_part" || categoryFilter === "parts") {
-          if (tx.category !== "printer_part" && tx.category !== "parts") return false;
-        } else if (tx.category !== categoryFilter) {
-          return false;
-        }
+        const matchCat = (catVal?: string | null) => {
+          const c = (catVal || "").toLowerCase();
+          if (categoryFilter === "printer_part" || categoryFilter === "parts") {
+            return c === "printer_part" || c === "parts";
+          }
+          return c === categoryFilter.toLowerCase();
+        };
+        const topMatches = matchCat(tx.category);
+        const itemMatches =
+          Array.isArray(tx.invoiceItems) &&
+          tx.invoiceItems.some((it: any) => matchCat(it?.category));
+        if (!topMatches && !itemMatches) return false;
+      }
+
+      if (showDiscountedOnly && !(Number(tx.discountAmount || 0) > 0)) {
+        return false;
       }
 
       // Search
@@ -610,7 +602,18 @@ export default function TransactionsLedgerPage() {
         const s = search.toLowerCase();
         const descMatch = tx.description?.toLowerCase().includes(s);
         const catMatch = tx.category?.toLowerCase().includes(s);
-        if (!descMatch && !catMatch) return false;
+        const invMatch = tx.invoiceNumber?.toLowerCase().includes(s);
+        const marketMatch = tx.marketplaceSource?.toLowerCase().includes(s);
+        const itemMatch =
+          Array.isArray(tx.invoiceItems) &&
+          tx.invoiceItems.some(
+            (it: any) =>
+              it?.description?.toLowerCase().includes(s) ||
+              it?.category?.toLowerCase().includes(s)
+          );
+        if (!descMatch && !catMatch && !invMatch && !marketMatch && !itemMatch) {
+          return false;
+        }
       }
 
       // Time filter
@@ -648,7 +651,7 @@ export default function TransactionsLedgerPage() {
 
       return true;
     });
-  }, [transactions, typeFilter, categoryFilter, search, timeRange, selectedTab, tabs]);
+  }, [transactions, typeFilter, categoryFilter, search, timeRange, selectedTab, tabs, showDiscountedOnly]);
 
   // All-time balance (from all transactions)
   const allTimeBalance = useMemo(() => {
@@ -809,6 +812,12 @@ export default function TransactionsLedgerPage() {
           icon: <Cpu className="w-4 h-4 text-violet-400" />,
           colorClass: "bg-violet-500/10 text-violet-300 border-violet-500/20",
         };
+      case "multi_item":
+        return {
+          label: "Multi-Item Invoice",
+          icon: <Layers className="w-4 h-4 text-emerald-400" />,
+          colorClass: "bg-emerald-500/10 text-emerald-300 border-emerald-500/20",
+        };
       default:
         return {
           label: category || "Lainnya",
@@ -822,6 +831,151 @@ export default function TransactionsLedgerPage() {
   const handleSubmitTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (blockDemoAction(editingTx ? "Edit Transaksi" : "Catat Transaksi Baru")) return;
+
+    const isEditingInvoice = Boolean(
+      editingTx && Array.isArray(editingTx.invoiceItems) && editingTx.invoiceItems.length > 0
+    );
+    const isInvoiceMode =
+      (!editingTx && formData.transactionType !== "income") || isEditingInvoice;
+
+    if (isInvoiceMode) {
+      if (invoiceItems.length === 0) {
+        alert("Tambahkan minimal 1 item ke dalam invoice!");
+        return;
+      }
+
+      for (let i = 0; i < invoiceItems.length; i++) {
+        const it = invoiceItems[i]!;
+        if (!it.description.trim()) {
+          alert(`Nama/deskripsi untuk Item #${i + 1} wajib diisi!`);
+          return;
+        }
+        const unitP = parseFloat(it.unitPriceInput);
+        if (isNaN(unitP) || unitP < 0) {
+          alert(`Masukkan harga asli per item yang valid untuk Item #${i + 1}!`);
+          return;
+        }
+        if (
+          (it.category === "printer_part" || it.category === "parts") &&
+          !it.printerId
+        ) {
+          alert(
+            `Wajib memilih mesin printer untuk Item #${i + 1} (3D Printer Part)!`
+          );
+          return;
+        }
+      }
+
+      const normalizedItems = invoiceItems.map((it) => ({
+        id: it.id,
+        description: it.description.trim(),
+        category: it.category,
+        quantity: Math.max(1, parseInt(it.quantityInput, 10) || 1),
+        unitPrice: Math.max(0, parseFloat(it.unitPriceInput) || 0),
+        partCategory:
+          it.category === "printer_part" ||
+          it.category === "parts" ||
+          it.category === "component_part" ||
+          it.category === "packaging"
+            ? it.partCategory || null
+            : null,
+        printerId:
+          it.category === "printer_part" ||
+          it.category === "parts" ||
+          it.category === "printer"
+            ? it.printerId || null
+            : null,
+        condition:
+          it.category === "printer_part" || it.category === "parts"
+            ? it.condition || "new"
+            : null,
+        size: it.size || null,
+        productLink: it.productLink || null,
+        brand: it.brand || null,
+        model: it.model || null,
+        materialType: it.category === "filament" ? it.materialType || "PLA" : null,
+        color: it.category === "filament" ? it.color || null : null,
+        colorHex: it.category === "filament" ? it.colorHex || "#3b82f6" : null,
+        initialWeight:
+          it.category === "filament"
+            ? Math.max(1, parseFloat(it.initialWeightInput) || 1000)
+            : null,
+        inventoryId: it.inventoryId || null,
+        inventoryIds: it.inventoryIds || undefined,
+        assetId: it.assetId || null,
+      }));
+
+      const origTotal = normalizedItems.reduce(
+        (acc, it) => acc + it.unitPrice * it.quantity,
+        0
+      );
+      const shipCost = Math.max(0, parseFloat(invoiceMeta.shippingCost) || 0);
+      const totalPaid =
+        invoiceMeta.totalPaid.trim() === ""
+          ? origTotal + shipCost
+          : Math.max(0, parseFloat(invoiceMeta.totalPaid) || 0);
+
+      try {
+        setIsSubmitting(true);
+        for (const it of normalizedItems) {
+          if (it.category === "filament") {
+            if (it.brand) saveCustomBrand(it.brand);
+            if (it.color && it.colorHex) saveCustomColor(it.color, it.colorHex);
+          }
+        }
+
+        const payload = {
+          transactionType: formData.transactionType,
+          type: "expense",
+          date: formData.date
+            ? new Date(formData.date).toISOString()
+            : new Date().toISOString(),
+          description: formData.description.trim() || undefined,
+          marketplaceSource: invoiceMeta.marketplaceSource || "shopee",
+          invoiceNumber: invoiceMeta.invoiceNumber.trim() || undefined,
+          shippingCost: shipCost,
+          totalPaid,
+          amount: totalPaid,
+          invoiceItems: normalizedItems,
+        };
+
+        if (editingTx) {
+          const res = await fetch(`/api/flow/transactions/${editingTx.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const json = await res.json();
+          if (!json.success) {
+            throw new Error(json.error || "Gagal memperbarui invoice transaksi");
+          }
+          triggerSuccess("Invoice transaksi berhasil diperbarui!");
+        } else {
+          const res = await fetch("/api/flow/transactions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const json = await res.json();
+          if (!json.success) {
+            throw new Error(json.error || "Gagal mencatat invoice transaksi");
+          }
+          triggerSuccess("Invoice transaksi & stok berhasil dicatat!");
+        }
+
+        setShowAddModal(false);
+        setEditingTx(null);
+        setSelectedTx(null);
+        loadTransactions();
+        loadInventory();
+      } catch (err: any) {
+        alert("Error: " + err.message);
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     if (!formData.description.trim()) {
       alert("Deskripsi transaksi wajib diisi!");
       return;
@@ -1003,6 +1157,26 @@ export default function TransactionsLedgerPage() {
       condition: "new",
       orderId: tx.orderId || "",
     });
+    if (Array.isArray(tx.invoiceItems) && tx.invoiceItems.length > 0) {
+      setInvoiceMeta({
+        marketplaceSource: tx.marketplaceSource || "shopee",
+        invoiceNumber: tx.invoiceNumber || "",
+        shippingCost: String(tx.shippingCost ?? 0),
+        totalPaid: String(tx.amount ?? ""),
+      });
+      setInvoiceItems(
+        tx.invoiceItems.map((it: any) => ({
+          ...createEmptyInvoiceItem(it.category || "other", it.printerId || ""),
+          ...it,
+          quantity: Number(it.quantity) || 1,
+          quantityInput: String(it.quantity || 1),
+          unitPrice: Number(it.unitPrice) || 0,
+          unitPriceInput: String(it.unitPrice ?? 0),
+          initialWeight: Number(it.initialWeight) || 1000,
+          initialWeightInput: String(it.initialWeight || 1000),
+        }))
+      );
+    }
     setSelectedTx(null);
     setShowAddModal(true);
   };
@@ -1030,6 +1204,13 @@ export default function TransactionsLedgerPage() {
       condition: "new",
       orderId: "",
     });
+    setInvoiceMeta({
+      marketplaceSource: "shopee",
+      invoiceNumber: "",
+      shippingCost: "0",
+      totalPaid: "",
+    });
+    setInvoiceItems([createEmptyInvoiceItem("filament", printersList[0]?.id || "")]);
     setShowAddModal(true);
   };
 
@@ -1191,6 +1372,15 @@ export default function TransactionsLedgerPage() {
           </div>
         </div>
 
+        {/* Penghematan Belanja Marketplace (Diskon vs Harga Asli setelah Ongkir) */}
+        <MarketplaceSavingsCard
+          transactions={transactions}
+          filteredTransactions={filteredTransactions}
+          timeRange={timeRange}
+          showDiscountedOnly={showDiscountedOnly}
+          onToggleDiscountedOnly={() => setShowDiscountedOnly((prev) => !prev)}
+        />
+
         {/* Time Range Filter Bar & Dynamic Tabs */}
         <div className="space-y-3 bg-slate-900/50 p-3.5 sm:p-4 rounded-2xl border border-slate-800 shadow-md w-full max-w-full overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1311,6 +1501,7 @@ export default function TransactionsLedgerPage() {
                 <option value="direct">Direct Sale</option>
               </optgroup>
               <optgroup label="Pengeluaran">
+                <option value="multi_item">Multi-Item Invoice</option>
                 <option value="filament">Filament &amp; Bahan</option>
                 <option value="printer">Printer &amp; Mesin</option>
                 <option value="printer_part">3D Printer Part (Nozzle, Bed Plate, Hotend)</option>
@@ -1415,6 +1606,25 @@ export default function TransactionsLedgerPage() {
                                   {catInfo.label}
                                 </span>
 
+                                {tx.marketplaceSource && !isIncome && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 inline-flex items-center gap-1">
+                                    <Store className="w-3 h-3" />
+                                    {getMarketplaceSourceLabel(tx.marketplaceSource)}
+                                  </span>
+                                )}
+
+                                {tx.invoiceNumber && (
+                                  <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-950 text-slate-300 border border-slate-800">
+                                    {tx.invoiceNumber}
+                                  </span>
+                                )}
+
+                                {Array.isArray(tx.invoiceItems) && tx.invoiceItems.length > 0 && (
+                                  <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                                    {tx.invoiceItems.length} item invoice
+                                  </span>
+                                )}
+
                                 {(() => {
                                   const oInfo = getTransactionOrderInfo(tx, ordersList, settings);
                                   if (oInfo.hasOrder && oInfo.orderNumber) {
@@ -1449,6 +1659,25 @@ export default function TransactionsLedgerPage() {
                                   </span>
                                 </span>
                               </div>
+
+                              {Array.isArray(tx.invoiceItems) && tx.invoiceItems.length > 1 && (
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                  {tx.invoiceItems.slice(0, 4).map((it: any, idx: number) => (
+                                    <span
+                                      key={it.id || idx}
+                                      className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-950/90 border border-slate-800 text-slate-300 font-mono"
+                                    >
+                                      {it.description}
+                                      {Number(it.quantity || 1) > 1 ? ` x${it.quantity}` : ""}
+                                    </span>
+                                  ))}
+                                  {tx.invoiceItems.length > 4 && (
+                                    <span className="text-[10px] text-slate-500 font-mono">
+                                      +{tx.invoiceItems.length - 4} item lainnya
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           </div>
 
@@ -1456,10 +1685,24 @@ export default function TransactionsLedgerPage() {
                             {(() => {
                               const orderInfo = getTransactionOrderInfo(tx, ordersList, settings);
                               const hasMarketplaceFee = orderInfo.marketplaceFee > 0;
+                              const invoiceDiscount = !isIncome
+                                ? Math.max(0, Number(tx.discountAmount || 0))
+                                : 0;
+                              const invoiceOriginal = !isIncome
+                                ? Number(tx.originalAmount || 0)
+                                : 0;
+                              const invoiceShipping = !isIncome
+                                ? Math.max(0, Number(tx.shippingCost || 0))
+                                : 0;
+                              const invoiceDiscountPct =
+                                invoiceOriginal > 0 && invoiceDiscount > 0
+                                  ? ((invoiceDiscount / invoiceOriginal) * 100).toFixed(1)
+                                  : "0";
+
                               return (
                                 <div className="text-right flex flex-col items-end">
                                   <div className="flex items-center gap-2">
-                                    {orderInfo.originalPrice > tx.amount && (
+                                    {isIncome && orderInfo.originalPrice > tx.amount && (
                                       <span
                                         className="text-xs font-mono text-slate-500 line-through cursor-help"
                                         title={`Harga Orderan Awal: Rp ${Math.round(orderInfo.originalPrice).toLocaleString()}`}
@@ -1467,15 +1710,44 @@ export default function TransactionsLedgerPage() {
                                         Rp {Math.round(orderInfo.originalPrice).toLocaleString()}
                                       </span>
                                     )}
+                                    {!isIncome && invoiceDiscount > 0 && invoiceOriginal > 0 && (
+                                      <span
+                                        className="text-xs font-mono text-slate-500 line-through cursor-help"
+                                        title={`Total Harga Asli Barang: Rp ${Math.round(invoiceOriginal).toLocaleString()}`}
+                                      >
+                                        Rp {Math.round(invoiceOriginal).toLocaleString()}
+                                      </span>
+                                    )}
                                     <span
                                       className={`font-mono text-sm font-black ${
                                         isIncome ? "text-emerald-400" : "text-rose-400"
                                       }`}
-                                      title={isIncome ? "Pendapatan Riil (Pencairan Kas)" : "Nominal Pengeluaran"}
+                                      title={isIncome ? "Pendapatan Riil (Pencairan Kas)" : "Total Dibayar per Invoice"}
                                     >
                                       {isIncome ? "+" : "-"} Rp {Math.round(tx.amount).toLocaleString()}
                                     </span>
                                   </div>
+
+                                  {!isIncome && invoiceDiscount > 0 && (
+                                    <div
+                                      className="flex items-center gap-1 mt-0.5 cursor-help"
+                                      title={`Harga Asli Rp ${Math.round(invoiceOriginal).toLocaleString()} • Setelah Ongkir Rp ${Math.round(tx.subtotalAfterShipping ?? Math.max(0, tx.amount - invoiceShipping)).toLocaleString()}`}
+                                    >
+                                      <span className="text-[10px] font-mono font-bold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 inline-flex items-center gap-1">
+                                        <Tag className="w-2.5 h-2.5" />
+                                        Hemat Rp {Math.round(invoiceDiscount).toLocaleString()} ({invoiceDiscountPct}%)
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  {!isIncome && (invoiceShipping > 0 || invoiceOriginal > 0) && (
+                                    <span className="text-[9px] font-mono text-slate-500 mt-0.5">
+                                      Ongkir: Rp {Math.round(invoiceShipping).toLocaleString()} • Brg: Rp{" "}
+                                      {Math.round(
+                                        tx.subtotalAfterShipping ?? Math.max(0, tx.amount - invoiceShipping)
+                                      ).toLocaleString()}
+                                    </span>
+                                  )}
 
                                   {hasMarketplaceFee ? (
                                     <div
@@ -1535,7 +1807,7 @@ export default function TransactionsLedgerPage() {
       {/* Transaction Detail Modal */}
       {selectedTx && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-slate-900 border border-slate-800 w-full max-w-lg rounded-3xl p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-200 text-slate-100">
+          <div className="bg-slate-900 border border-slate-800 w-full max-w-2xl rounded-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-5 animate-in zoom-in-95 duration-200 text-slate-100">
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-center">
@@ -1557,6 +1829,147 @@ export default function TransactionsLedgerPage() {
             </div>
 
             <div className="space-y-3 text-xs">
+              {/* Rincian Invoice, Ongkir & Penghematan Marketplace (untuk Pengeluaran Invoice) */}
+              {selectedTx.type !== "income" &&
+                ((Array.isArray(selectedTx.invoiceItems) &&
+                  selectedTx.invoiceItems.length > 0) ||
+                  Number(selectedTx.originalAmount || 0) > 0 ||
+                  Number(selectedTx.discountAmount || 0) > 0) && (() => {
+                  const invItems = Array.isArray(selectedTx.invoiceItems)
+                    ? selectedTx.invoiceItems
+                    : [];
+                  const origAmt = Number(
+                    selectedTx.originalAmount ?? selectedTx.amount ?? 0
+                  );
+                  const shipCost = Math.max(0, Number(selectedTx.shippingCost || 0));
+                  const afterShip = Number(
+                    selectedTx.subtotalAfterShipping ??
+                      Math.max(0, selectedTx.amount - shipCost)
+                  );
+                  const discAmt = Math.max(0, Number(selectedTx.discountAmount || 0));
+                  const discPct =
+                    origAmt > 0 && discAmt > 0
+                      ? ((discAmt / origAmt) * 100).toFixed(1)
+                      : "0.0";
+
+                  return (
+                    <div className="bg-slate-950 p-4 rounded-2xl border border-emerald-500/30 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                        <div className="flex items-center gap-2 text-xs font-bold text-emerald-400">
+                          <Tag className="w-4 h-4" />
+                          <span>Rincian Invoice, Ongkir &amp; Penghematan Marketplace</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {selectedTx.marketplaceSource && (
+                            <span className="text-[10px] font-bold bg-indigo-500/15 text-indigo-300 px-2 py-0.5 rounded border border-indigo-500/30">
+                              {getMarketplaceSourceLabel(selectedTx.marketplaceSource)}
+                            </span>
+                          )}
+                          {selectedTx.invoiceNumber && (
+                            <span className="text-[10px] font-mono font-bold bg-slate-900 text-slate-300 px-2 py-0.5 rounded border border-slate-800">
+                              {selectedTx.invoiceNumber}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {invItems.length > 0 && (
+                        <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                          {invItems.map((it: any, i: number) => {
+                            const itCatInfo = getCategoryInfo(it.category);
+                            const itOrig = Number(
+                              it.originalTotal ?? Number(it.unitPrice || 0) * Number(it.quantity || 1)
+                            );
+                            const itDisc = Math.max(0, Number(it.discountShare || 0));
+                            const itNet = Math.max(0, Number(it.netTotal ?? itOrig - itDisc));
+
+                            return (
+                              <div
+                                key={it.id || i}
+                                className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="text-[10px] font-mono text-slate-500">
+                                      #{i + 1}
+                                    </span>
+                                    <span className="font-bold text-white truncate">
+                                      {it.description}
+                                    </span>
+                                    <span
+                                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border shrink-0 ${itCatInfo.colorClass}`}
+                                    >
+                                      {itCatInfo.label}
+                                    </span>
+                                  </div>
+                                  <span className="font-mono font-bold text-slate-200 shrink-0">
+                                    Rp {Math.round(itOrig).toLocaleString()}
+                                  </span>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                                  <span>
+                                    {it.quantity || 1} x Rp{" "}
+                                    {Math.round(Number(it.unitPrice || 0)).toLocaleString()}{" "}
+                                    <span className="text-sky-400">
+                                      (Harga Stok: Rp{" "}
+                                      {Math.round(Number(it.unitPrice || 0)).toLocaleString()})
+                                    </span>
+                                  </span>
+                                  {itDisc > 0 && (
+                                    <span className="text-emerald-400 font-bold">
+                                      Diskon rata: -Rp {Math.round(itDisc).toLocaleString()} → Netto Rp{" "}
+                                      {Math.round(itNet).toLocaleString()}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5 text-xs border-t border-slate-800/80 pt-2 font-mono">
+                        <div className="flex justify-between items-center">
+                          <span className="text-slate-400">Total Harga Asli Barang:</span>
+                          <span className="font-bold text-white">
+                            Rp {Math.round(origAmt).toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-slate-400 flex items-center gap-1">
+                            <Truck className="w-3 h-3 text-amber-400" />
+                            Ongkir Invoice:
+                          </span>
+                          <span className="font-bold text-amber-300">
+                            Rp {Math.round(shipCost).toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-slate-400">Harga Barang Setelah Ongkir:</span>
+                          <span className="font-bold text-sky-300">
+                            Rp {Math.round(afterShip).toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-slate-300 font-bold">Total Dibayar (Termasuk Ongkir):</span>
+                          <span className="font-black text-rose-400 text-sm">
+                            - Rp {Math.round(selectedTx.amount).toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center border-t border-emerald-500/30 pt-1.5">
+                          <span className="text-emerald-400 font-bold">Total Penghematan (Diskon):</span>
+                          <span className="font-black text-emerald-300 bg-emerald-500/15 px-2 py-0.5 rounded border border-emerald-500/30">
+                            {discAmt > 0
+                              ? `Hemat Rp ${Math.round(discAmt).toLocaleString()} (${discPct}%)`
+                              : "Rp 0"}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
               {/* Rincian Pesanan & Biaya Marketplace jika ada */}
               {(() => {
                 const sOrderInfo = getTransactionOrderInfo(selectedTx, ordersList, settings);
@@ -1717,9 +2130,16 @@ export default function TransactionsLedgerPage() {
       )}
 
       {/* Add / Edit Transaction Modal */}
-      {showAddModal && (
+      {showAddModal && (() => {
+        const isEditingInvoice = Boolean(
+          editingTx && Array.isArray(editingTx.invoiceItems) && editingTx.invoiceItems.length > 0
+        );
+        const isInvoiceMode =
+          (!editingTx && formData.transactionType !== "income") || isEditingInvoice;
+
+        return (
         <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-slate-900 border border-slate-800 w-full max-w-xl rounded-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-5 animate-in zoom-in-95 duration-200 text-slate-100">
+          <div className={`bg-slate-900 border border-slate-800 w-full ${isInvoiceMode ? "max-w-3xl" : "max-w-xl"} rounded-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto space-y-5 animate-in zoom-in-95 duration-200 text-slate-100`}>
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-rose-600/20 text-rose-400 border border-rose-500/30 flex items-center justify-center">
@@ -1751,6 +2171,7 @@ export default function TransactionsLedgerPage() {
                 <div className="grid grid-cols-3 gap-2 bg-slate-950 p-1 rounded-2xl border border-slate-800">
                   <button
                     type="button"
+                    disabled={isEditingInvoice}
                     onClick={() => {
                       setFormData((prev) => ({
                         ...prev,
@@ -1762,12 +2183,13 @@ export default function TransactionsLedgerPage() {
                       formData.transactionType === "expense"
                         ? "bg-rose-600 text-white shadow-md"
                         : "text-slate-400 hover:text-white"
-                    }`}
+                    } ${isEditingInvoice ? "opacity-60 cursor-not-allowed" : ""}`}
                   >
-                    Pengeluaran
+                    Pengeluaran Invoice
                   </button>
                   <button
                     type="button"
+                    disabled={isEditingInvoice}
                     onClick={() => {
                       setFormData((prev) => ({
                         ...prev,
@@ -1779,30 +2201,138 @@ export default function TransactionsLedgerPage() {
                       formData.transactionType === "income"
                         ? "bg-emerald-600 text-white shadow-md"
                         : "text-slate-400 hover:text-white"
-                    }`}
+                    } ${isEditingInvoice ? "opacity-60 cursor-not-allowed" : ""}`}
                   >
                     Pemasukan
                   </button>
                   <button
                     type="button"
+                    disabled={isEditingInvoice}
                     onClick={() => {
                       setFormData((prev) => ({
                         ...prev,
                         transactionType: "restock",
                         category: "filament",
                       }));
+                      setInvoiceItems((prev) =>
+                        prev.length === 1 && prev[0] && !prev[0].unitPriceInput
+                          ? [createEmptyInvoiceItem("filament", printersList[0]?.id || "")]
+                          : prev
+                      );
                     }}
                     className={`py-2 text-xs font-bold rounded-xl transition-all ${
                       formData.transactionType === "restock"
                         ? "bg-amber-600 text-white shadow-md"
                         : "text-slate-400 hover:text-white"
-                    }`}
+                    } ${isEditingInvoice ? "opacity-60 cursor-not-allowed" : ""}`}
                   >
                     Restock Filament
                   </button>
                 </div>
               </div>
 
+              {isInvoiceMode ? (
+                <div className="space-y-4">
+                  {/* Header Invoice: Marketplace Source, Invoice Number, Date, Optional Title */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950/70 p-3.5 rounded-2xl border border-slate-800">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                        Sumber / Marketplace
+                      </label>
+                      <select
+                        value={invoiceMeta.marketplaceSource}
+                        onChange={(e) =>
+                          setInvoiceMeta((prev) => ({
+                            ...prev,
+                            marketplaceSource: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      >
+                        {MARKETPLACE_SOURCES.map((src) => (
+                          <option key={src.value} value={src.value}>
+                            {src.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                        No. Invoice (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="INV/2026/..."
+                        value={invoiceMeta.invoiceNumber}
+                        onChange={(e) =>
+                          setInvoiceMeta((prev) => ({
+                            ...prev,
+                            invoiceNumber: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 text-xs font-mono rounded-xl bg-slate-900 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                        Tanggal Transaksi <span className="text-rose-400">*</span>
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={formData.date}
+                        onChange={(e) =>
+                          setFormData((prev) => ({ ...prev, date: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 text-xs font-mono rounded-xl bg-slate-900 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                        Catatan / Nama Invoice (Opsional — otomatis dirangkum dari item jika kosong)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: Belanja Filament + Magnet + Kardus Shopee 12.12"
+                        value={formData.description}
+                        onChange={(e) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            description: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      />
+                    </div>
+                  </div>
+
+                  <InvoiceItemsEditor
+                    items={invoiceItems}
+                    onChangeItems={setInvoiceItems}
+                    shippingCostInput={invoiceMeta.shippingCost}
+                    onChangeShippingCost={(val) =>
+                      setInvoiceMeta((prev) => ({ ...prev, shippingCost: val }))
+                    }
+                    totalPaidInput={invoiceMeta.totalPaid}
+                    onChangeTotalPaid={(val) =>
+                      setInvoiceMeta((prev) => ({ ...prev, totalPaid: val }))
+                    }
+                    printersList={printersList}
+                    existingFilamentGroups={existingFilamentGroups}
+                    allAvailableBrands={allAvailableBrands}
+                    allColors={allColors}
+                    defaultCategoryForNew={
+                      formData.transactionType === "restock"
+                        ? "filament"
+                        : "component_part"
+                    }
+                  />
+                </div>
+              ) : (
+                <>
               {/* Category Selector */}
               <div>
                 <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5">
@@ -2444,6 +2974,8 @@ export default function TransactionsLedgerPage() {
                   />
                 </div>
               </div>
+                </>
+              )}
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
                 <button
@@ -2471,7 +3003,8 @@ export default function TransactionsLedgerPage() {
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Floating Tambah Transaksi Baru (positioned cleanly above GooScrollNav) */}
       {!showAddModal && !selectedTx && (

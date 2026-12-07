@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { blockIfDemo } from "@/lib/demo-guard";
 import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { mapAssetCategoryToTxCategory } from "@/lib/flow/order-parts";
+import { deriveInvoiceCategory } from "@/lib/flow/invoice-transactions";
 
 export const dynamic = "force-dynamic";
 
@@ -95,29 +96,78 @@ export async function PATCH(
           body.name !== undefined);
 
       if (shouldSyncTx && row.transactionId) {
-        const txUpdate: Record<string, any> = { updatedAt: new Date() };
-        if (
+        const [linkedTx] = await tx
+          .select()
+          .from(schema.flowTransactions)
+          .where(eq(schema.flowTransactions.id, row.transactionId))
+          .limit(1);
+
+        const nextTxCategory =
           body.category !== undefined ||
           body.partCategory !== undefined ||
           body.printerId !== undefined
-        ) {
-          txUpdate.category = mapAssetCategoryToTxCategory(
-            row.category,
-            row.partCategory,
-            row.printerId
-          );
-        }
-        if (body.partCategory !== undefined) txUpdate.partCategory = row.partCategory;
-        if (body.printerId !== undefined) txUpdate.printerId = row.printerId;
-        if (body.size !== undefined) txUpdate.size = row.size;
-        if (body.name !== undefined) {
-          txUpdate.description = row.name + (row.size ? ` (${row.size})` : "");
-        }
+            ? mapAssetCategoryToTxCategory(
+                row.category,
+                row.partCategory,
+                row.printerId
+              )
+            : undefined;
 
-        await tx
-          .update(schema.flowTransactions)
-          .set(txUpdate)
-          .where(eq(schema.flowTransactions.id, row.transactionId));
+        const existingItems = Array.isArray(linkedTx?.invoiceItems)
+          ? (linkedTx.invoiceItems as any[])
+          : [];
+
+        if (existingItems.length > 0) {
+          const updatedItems = existingItems.map((it) => {
+            if (it?.assetId !== row.id) return it;
+            return {
+              ...it,
+              category: nextTxCategory ?? it.category,
+              partCategory:
+                body.partCategory !== undefined ? row.partCategory : it.partCategory,
+              printerId: body.printerId !== undefined ? row.printerId : it.printerId,
+              size: body.size !== undefined ? row.size : it.size,
+              description:
+                body.name !== undefined
+                  ? row.name + (row.size ? ` (${row.size})` : "")
+                  : it.description,
+            };
+          });
+
+          const txUpdate: Record<string, any> = {
+            invoiceItems: updatedItems,
+            category: deriveInvoiceCategory(updatedItems),
+            updatedAt: new Date(),
+          };
+
+          if (updatedItems.length === 1) {
+            if (body.partCategory !== undefined) txUpdate.partCategory = row.partCategory;
+            if (body.printerId !== undefined) txUpdate.printerId = row.printerId;
+            if (body.size !== undefined) txUpdate.size = row.size;
+            if (body.name !== undefined) {
+              txUpdate.description = row.name + (row.size ? ` (${row.size})` : "");
+            }
+          }
+
+          await tx
+            .update(schema.flowTransactions)
+            .set(txUpdate)
+            .where(eq(schema.flowTransactions.id, row.transactionId));
+        } else {
+          const txUpdate: Record<string, any> = { updatedAt: new Date() };
+          if (nextTxCategory) txUpdate.category = nextTxCategory;
+          if (body.partCategory !== undefined) txUpdate.partCategory = row.partCategory;
+          if (body.printerId !== undefined) txUpdate.printerId = row.printerId;
+          if (body.size !== undefined) txUpdate.size = row.size;
+          if (body.name !== undefined) {
+            txUpdate.description = row.name + (row.size ? ` (${row.size})` : "");
+          }
+
+          await tx
+            .update(schema.flowTransactions)
+            .set(txUpdate)
+            .where(eq(schema.flowTransactions.id, row.transactionId));
+        }
       }
 
       return row;
