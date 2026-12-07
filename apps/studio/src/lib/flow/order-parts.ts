@@ -141,12 +141,59 @@ export const PRINTER_PART_CATEGORIES: { value: string; label: string }[] = [
   { value: "other_printer_part", label: "3D Printer Part Lainnya" },
 ];
 
+export const PRODUCTION_PART_CATEGORIES: { value: string; label: string }[] = [
+  { value: "filament_accessory", label: "Aksesoris Spul / Drybox / PTFE" },
+  { value: "adhesive_finishing", label: "Lem, Amplas, Primer & Finishing" },
+  { value: "fixture_jig", label: "Jig, Cetakan & Alat Bantu Produksi" },
+  { value: "packaging_insert", label: "Insert, Label & Stiker Produksi" },
+  { value: "other_production_part", label: "Production Part Lainnya" },
+];
+
+export const MECHANIC_PART_CATEGORIES: { value: string; label: string }[] = [
+  { value: "fastener_bolt", label: "Baut, Mur, Ring & Sekrup" },
+  { value: "bearing_shaft", label: "Bearing, Linear Rod & Shaft" },
+  { value: "spring_hinge", label: "Per / Pegas, Engsel & Pin" },
+  { value: "gear_belt_pulley", label: "Gear, Pulley & Belt Mekanik" },
+  { value: "magnet_latch", label: "Magnet, Pengait & Latch" },
+  { value: "other_mechanic_part", label: "Mechanic Part Lainnya" },
+];
+
+export const ELECTRONIC_PART_CATEGORIES: { value: string; label: string }[] = [
+  { value: "microcontroller_pcb", label: "MCU, PCB, Driver & Modul" },
+  { value: "sensor_switch", label: "Sensor, Limit Switch & Tombol" },
+  { value: "led_display", label: "LED, Strip & Layar Display" },
+  { value: "motor_actuator", label: "Motor DC, Servo & Stepper" },
+  { value: "power_battery", label: "Adaptor, PSU, Baterai & BMS" },
+  { value: "cable_connector", label: "Kabel, Soket & Konektor" },
+  { value: "other_electronic_part", label: "Electronic Part Lainnya" },
+];
+
 export const PACKAGING_CATEGORIES: { value: string; label: string }[] = [
   { value: "cardboard", label: "Cardboard / Kardus Box" },
   { value: "bubblewrap", label: "Bubblewrap" },
   { value: "mailwrap", label: "Mail Wrap / Polymailer" },
-  { value: "other", label: "Kemasan / Perlengkapan Lainnya" },
+  { value: "other", label: "Kemasan Lainnya" },
 ];
+
+export const PART_ASSET_CATEGORY_OPTIONS: { value: string; label: string }[] = [
+  { value: "printer_part", label: "3D Printer Part" },
+  { value: "production_part", label: "Production Part" },
+  { value: "mechanic_part", label: "Mechanic Part" },
+  { value: "electronic_part", label: "Electronic Part" },
+  { value: "component_part", label: "Part Komponen" },
+];
+
+export function getSubCategoriesForPartOrAsset(category?: string | null): { value: string; label: string }[] {
+  const c = (category || "").toLowerCase();
+  if (c === "printer_part" || c === "printer_parts") return PRINTER_PART_CATEGORIES;
+  if (c === "production_part" || c === "production_parts" || c === "production" || c === "production_stuff") {
+    return PRODUCTION_PART_CATEGORIES;
+  }
+  if (c === "mechanic_part" || c === "mechanic_parts") return MECHANIC_PART_CATEGORIES;
+  if (c === "electronic_part" || c === "electronic_parts") return ELECTRONIC_PART_CATEGORIES;
+  if (c === "component_part" || c === "component_parts") return COMPONENT_PART_CATEGORIES;
+  return PACKAGING_CATEGORIES;
+}
 
 const PRINTER_PART_SUBCAT_SET = new Set([
   "nozzle",
@@ -173,15 +220,54 @@ export function isPrinterPartStockAsset(
   return false;
 }
 
+export function isProductionPartStockAsset(asset: FlowAssetItem): boolean {
+  const cat = (asset.category || "").toLowerCase();
+  return (
+    cat === "production_part" ||
+    cat === "production_parts" ||
+    cat === "production" ||
+    cat === "production_stuff"
+  );
+}
+
+export function isMechanicPartStockAsset(asset: FlowAssetItem): boolean {
+  const cat = (asset.category || "").toLowerCase();
+  return cat === "mechanic_part" || cat === "mechanic_parts";
+}
+
+export function isElectronicPartStockAsset(asset: FlowAssetItem): boolean {
+  const cat = (asset.category || "").toLowerCase();
+  return cat === "electronic_part" || cat === "electronic_parts";
+}
+
 export function isPartStockAsset(
   asset: FlowAssetItem & { printerId?: string | null }
 ): boolean {
   const cat = (asset.category || "").toLowerCase();
-  if (cat === "component_part" || cat === "component_parts") return true;
+  if (
+    cat === "component_part" ||
+    cat === "component_parts" ||
+    cat === "production_part" ||
+    cat === "production_parts" ||
+    cat === "production" ||
+    cat === "production_stuff" ||
+    cat === "mechanic_part" ||
+    cat === "mechanic_parts" ||
+    cat === "electronic_part" ||
+    cat === "electronic_parts"
+  ) {
+    return true;
+  }
   if (cat === "part" || cat === "parts") {
     return !isPrinterPartStockAsset(asset);
   }
   return false;
+}
+
+export function isAnyPartStockAsset(
+  asset: FlowAssetItem & { printerId?: string | null }
+): boolean {
+  return isPrinterPartStockAsset(asset) || isPartStockAsset(asset);
 }
 
 export function mapAssetCategoryToTxCategory(
@@ -191,6 +277,9 @@ export function mapAssetCategoryToTxCategory(
 ): string {
   const rawCat = (assetCategory || "tool").toLowerCase();
   if (rawCat === "printer_part" || rawCat === "printer_parts") return "printer_part";
+  if (rawCat === "production_part" || rawCat === "production_parts") return "production_part";
+  if (rawCat === "mechanic_part" || rawCat === "mechanic_parts") return "mechanic_part";
+  if (rawCat === "electronic_part" || rawCat === "electronic_parts") return "electronic_part";
   if (rawCat === "component_part" || rawCat === "component_parts") return "component_part";
   if (rawCat === "part" || rawCat === "parts") {
     return isPrinterPartStockAsset({
@@ -207,23 +296,26 @@ export function mapAssetCategoryToTxCategory(
   }
   if (rawCat === "tool" || rawCat === "tools") return "tools";
   if (rawCat === "packing" || rawCat === "packaging") return "packaging";
-  if (rawCat === "production" || rawCat === "production_stuff") return "production_stuff";
+  if (rawCat === "production" || rawCat === "production_stuff") return "production_part";
   return "other";
 }
 
 export function mapTxCategoryToAssetCategory(txCategory?: string | null): string | null {
   const raw = (txCategory || "").toLowerCase();
   if (raw === "printer_part" || raw === "printer_parts" || raw === "parts") return "printer_part";
+  if (raw === "production_part" || raw === "production_parts") return "production_part";
+  if (raw === "mechanic_part" || raw === "mechanic_parts") return "mechanic_part";
+  if (raw === "electronic_part" || raw === "electronic_parts") return "electronic_part";
   if (raw === "component_part" || raw === "component_parts") return "component_part";
   if (raw === "tools" || raw === "tool") return "tool";
   if (raw === "packaging" || raw === "packing") return "packing";
-  if (raw === "production_stuff" || raw === "production") return "production";
+  if (raw === "production_stuff" || raw === "production") return "production_part";
   return null;
 }
 
 export function isPackagingStockAsset(asset: FlowAssetItem): boolean {
   const cat = (asset.category || "").toLowerCase();
-  return cat === "packing" || cat === "packaging" || cat === "production" || cat === "production_stuff";
+  return cat === "packing" || cat === "packaging";
 }
 
 export function splitPackagingAssetsBySlot(

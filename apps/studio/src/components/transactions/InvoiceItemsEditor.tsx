@@ -18,9 +18,9 @@ import {
 import { FilamentBrandLogo } from "@/components/FilamentBrandLogo";
 import { generateSpoolSku } from "@/lib/filament-sku";
 import {
-  COMPONENT_PART_CATEGORIES,
   PRINTER_PART_CATEGORIES,
   PACKAGING_CATEGORIES,
+  getSubCategoriesForPartOrAsset,
 } from "@/lib/flow/order-parts";
 import {
   calculateInvoicePricingBreakdown,
@@ -61,6 +61,12 @@ export function createEmptyInvoiceItem(
     partCategory:
       defaultCategory === "printer_part"
         ? "bed_sheet"
+        : defaultCategory === "production_part"
+        ? "filament_accessory"
+        : defaultCategory === "mechanic_part"
+        ? "fastener_bolt"
+        : defaultCategory === "electronic_part"
+        ? "microcontroller_pcb"
         : defaultCategory === "component_part"
         ? "Magnet"
         : defaultCategory === "packaging"
@@ -160,20 +166,10 @@ export function InvoiceItemsEditor({
 
   const handleCategoryChange = (idx: number, nextCat: string) => {
     const item = items[idx]!;
-    const defaultPartCat =
-      nextCat === "printer_part"
-        ? PRINTER_PART_CATEGORIES.some((c) => c.value === item.partCategory)
-          ? item.partCategory
-          : "nozzle"
-        : nextCat === "component_part"
-        ? COMPONENT_PART_CATEGORIES.some((c) => c.value === item.partCategory)
-          ? item.partCategory
-          : "Magnet"
-        : nextCat === "packaging"
-        ? PACKAGING_CATEGORIES.some((c) => c.value === item.partCategory)
-          ? item.partCategory
-          : "cardboard"
-        : item.partCategory;
+    const subOpts = getSubCategoriesForPartOrAsset(nextCat);
+    const defaultPartCat = subOpts.some((c) => c.value === item.partCategory)
+      ? item.partCategory
+      : subOpts[0]?.value || "";
 
     updateItem(idx, {
       category: nextCat,
@@ -231,7 +227,11 @@ export function InvoiceItemsEditor({
           const isPrinter = item.category === "printer";
           const isPrinterPart =
             item.category === "printer_part" || item.category === "parts";
-          const isComponentPart = item.category === "component_part";
+          const isGeneralPartWithSub =
+            item.category === "component_part" ||
+            item.category === "production_part" ||
+            item.category === "mechanic_part" ||
+            item.category === "electronic_part";
           const isPackaging = item.category === "packaging";
 
           const matchGrp = isFilament
@@ -300,17 +300,25 @@ export function InvoiceItemsEditor({
                     className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
                   >
                     <option value="filament">Filament &amp; Bahan Cetak</option>
-                    <option value="component_part">
-                      Part Komponen Produk (Magnet, Gantungan, Baut)
-                    </option>
                     <option value="printer_part">
                       3D Printer Part (Nozzle, Bed Plate, Hotend, Belt)
+                    </option>
+                    <option value="production_part">
+                      Production Part (Finishing, Jig, Aksesoris Produksi)
+                    </option>
+                    <option value="mechanic_part">
+                      Mechanic Part (Baut, Bearing, Per, Gear, Magnet)
+                    </option>
+                    <option value="electronic_part">
+                      Electronic Part (MCU, Sensor, LED, Motor, Kabel)
+                    </option>
+                    <option value="component_part">
+                      Part Komponen Produk
                     </option>
                     <option value="packaging">
                       Kemasan (Cardboard, Bubblewrap, Mail Wrap)
                     </option>
                     <option value="printer">Printer 3D &amp; Equipment</option>
-                    <option value="production_stuff">Perlengkapan Produksi</option>
                     <option value="tools">Alat &amp; Perkakas</option>
                     <option value="other">Pengeluaran Lainnya</option>
                   </select>
@@ -615,21 +623,21 @@ export function InvoiceItemsEditor({
                 </div>
               )}
 
-              {/* Specialized Component Part */}
-              {isComponentPart && (
+              {/* Specialized Production / Mechanic / Electronic / Component Part */}
+              {isGeneralPartWithSub && (
                 <div className="p-3 rounded-xl bg-slate-900/70 border border-cyan-500/30 grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[9px] text-cyan-300 font-bold mb-1 flex items-center gap-1">
-                      <Box className="w-3 h-3" /> Jenis Part Komponen
+                      <Box className="w-3 h-3" /> Jenis / Sub-Kategori Part
                     </label>
                     <select
-                      value={item.partCategory || "Magnet"}
+                      value={item.partCategory || ""}
                       onChange={(e) =>
                         updateItem(idx, { partCategory: e.target.value })
                       }
                       className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-800 text-white"
                     >
-                      {COMPONENT_PART_CATEGORIES.map((cat) => (
+                      {getSubCategoriesForPartOrAsset(item.category).map((cat) => (
                         <option key={cat.value} value={cat.value}>
                           {cat.label}
                         </option>
@@ -642,7 +650,7 @@ export function InvoiceItemsEditor({
                     </label>
                     <input
                       type="text"
-                      placeholder="5x2mm, N52, 25mm"
+                      placeholder="5x2mm, N52, M3, 5V"
                       value={item.size || ""}
                       onChange={(e) => updateItem(idx, { size: e.target.value })}
                       className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-800 text-white"

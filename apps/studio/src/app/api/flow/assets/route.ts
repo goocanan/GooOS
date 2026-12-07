@@ -8,6 +8,10 @@ import { DEMO_ASSETS } from "@/lib/demo-data";
 import {
   isPartStockAsset,
   isPrinterPartStockAsset,
+  isProductionPartStockAsset,
+  isMechanicPartStockAsset,
+  isElectronicPartStockAsset,
+  isPackagingStockAsset,
   mapAssetCategoryToTxCategory,
 } from "@/lib/flow/order-parts";
 
@@ -18,8 +22,20 @@ function matchesAssetCategoryFilter(asset: any, category: string): boolean {
   if (cat === "printer_part" || cat === "printer_parts") {
     return isPrinterPartStockAsset(asset);
   }
+  if (cat === "production_part" || cat === "production_parts" || cat === "production") {
+    return isProductionPartStockAsset(asset);
+  }
+  if (cat === "mechanic_part" || cat === "mechanic_parts") {
+    return isMechanicPartStockAsset(asset);
+  }
+  if (cat === "electronic_part" || cat === "electronic_parts") {
+    return isElectronicPartStockAsset(asset);
+  }
   if (cat === "component_part" || cat === "component_parts") {
     return isPartStockAsset(asset);
+  }
+  if (cat === "packing" || cat === "packaging") {
+    return isPackagingStockAsset(asset);
   }
   return Boolean(asset.category && asset.category.toLowerCase() === cat);
 }

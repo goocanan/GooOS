@@ -14,11 +14,15 @@ import {
   COMMON_FILAMENT_COLORS,
 } from "@/lib/filament-sku";
 import {
-  COMPONENT_PART_CATEGORIES,
-  PRINTER_PART_CATEGORIES,
   PACKAGING_CATEGORIES,
+  PART_ASSET_CATEGORY_OPTIONS,
+  getSubCategoriesForPartOrAsset,
   isPartStockAsset,
   isPrinterPartStockAsset,
+  isProductionPartStockAsset,
+  isMechanicPartStockAsset,
+  isElectronicPartStockAsset,
+  isAnyPartStockAsset,
   isPackagingStockAsset,
 } from "@/lib/flow/order-parts";
 import {
@@ -218,18 +222,20 @@ interface AssetItem {
 
 export default function InventoryPage() {
   const { isDemo, blockDemoAction, showDemoModal, setShowDemoModal, blockedAction } = useDemoMode();
-  const [activeTab, setActiveTab] = useState<"filament" | "equipment">("filament");
+  const [activeTab, setActiveTab] = useState<"filament" | "packaging" | "parts">("filament");
 
   useEffect(() => {
     try {
       const savedTab = localStorage.getItem("gooos_inventory_tab");
-      if (savedTab === "filament" || savedTab === "equipment") {
+      if (savedTab === "filament" || savedTab === "packaging" || savedTab === "parts") {
         setActiveTab(savedTab);
+      } else if (savedTab === "equipment") {
+        setActiveTab("packaging");
       }
     } catch (e) {}
   }, []);
 
-  const handleSelectTab = (tab: "filament" | "equipment") => {
+  const handleSelectTab = (tab: "filament" | "packaging" | "parts") => {
     setActiveTab(tab);
     try {
       localStorage.setItem("gooos_inventory_tab", tab);
@@ -512,14 +518,21 @@ export default function InventoryPage() {
   });
   const [syncFilamentTx, setSyncFilamentTx] = useState(true);
 
-  // Packaging, Component Part & 3D Printer Part Form
+  // Packaging & Parts Form
   const [printersList, setPrintersList] = useState<Array<{ id: string; name: string; model: string }>>([]);
-  const [assetTypeFilter, setAssetTypeFilter] = useState<
-    "all" | "packing" | "component_part" | "printer_part"
+  const [packagingSubFilter, setPackagingSubFilter] = useState<string>("all");
+  const [partTypeFilter, setPartTypeFilter] = useState<
+    "all" | "printer_part" | "production_part" | "mechanic_part" | "electronic_part" | "component_part"
   >("all");
   const [packagingForm, setPackagingForm] = useState({
     name: "",
-    category: "packing" as "packing" | "component_part" | "printer_part" | "production",
+    category: "packing" as
+      | "packing"
+      | "printer_part"
+      | "production_part"
+      | "mechanic_part"
+      | "electronic_part"
+      | "component_part",
     partCategory: "cardboard",
     printerId: "",
     size: "",
@@ -741,34 +754,62 @@ export default function InventoryPage() {
     }
   }, [groupedFilaments]);
 
-  const packagingAssets = useMemo(() => {
-    return assets.filter(
-      (a) =>
-        isPackagingStockAsset(a) ||
-        isPartStockAsset(a) ||
-        isPrinterPartStockAsset(a)
-    );
+  const packagingOnlyAssets = useMemo(() => {
+    return assets.filter(isPackagingStockAsset);
   }, [assets]);
 
-  const filteredAssets = useMemo(() => {
-    return packagingAssets.filter((a) => {
-      if (assetTypeFilter === "packing" && !isPackagingStockAsset(a)) {
+  const partOnlyAssets = useMemo(() => {
+    return assets.filter(isAnyPartStockAsset);
+  }, [assets]);
+
+  const filteredPackagingAssets = useMemo(() => {
+    const q = search.toLowerCase();
+    return packagingOnlyAssets.filter((a) => {
+      if (packagingSubFilter !== "all") {
+        const sub = (a.partCategory || "other").toLowerCase();
+        if (sub !== packagingSubFilter) return false;
+      }
+      return (
+        q === "" ||
+        a.name.toLowerCase().includes(q) ||
+        (a.partCategory && a.partCategory.toLowerCase().includes(q)) ||
+        (a.size && a.size.toLowerCase().includes(q))
+      );
+    });
+  }, [packagingOnlyAssets, search, packagingSubFilter]);
+
+  const filteredPartAssets = useMemo(() => {
+    const q = search.toLowerCase();
+    return partOnlyAssets.filter((a) => {
+      if (partTypeFilter === "printer_part" && !isPrinterPartStockAsset(a)) {
         return false;
       }
-      if (assetTypeFilter === "component_part" && !isPartStockAsset(a)) {
+      if (partTypeFilter === "production_part" && !isProductionPartStockAsset(a)) {
         return false;
       }
-      if (assetTypeFilter === "printer_part" && !isPrinterPartStockAsset(a)) {
+      if (partTypeFilter === "mechanic_part" && !isMechanicPartStockAsset(a)) {
+        return false;
+      }
+      if (partTypeFilter === "electronic_part" && !isElectronicPartStockAsset(a)) {
+        return false;
+      }
+      if (
+        partTypeFilter === "component_part" &&
+        (!isPartStockAsset(a) ||
+          isProductionPartStockAsset(a) ||
+          isMechanicPartStockAsset(a) ||
+          isElectronicPartStockAsset(a))
+      ) {
         return false;
       }
       return (
-        search === "" ||
-        a.name.toLowerCase().includes(search.toLowerCase()) ||
-        (a.partCategory && a.partCategory.toLowerCase().includes(search.toLowerCase())) ||
-        (a.size && a.size.toLowerCase().includes(search.toLowerCase()))
+        q === "" ||
+        a.name.toLowerCase().includes(q) ||
+        (a.partCategory && a.partCategory.toLowerCase().includes(q)) ||
+        (a.size && a.size.toLowerCase().includes(q))
       );
     });
-  }, [packagingAssets, search, assetTypeFilter]);
+  }, [partOnlyAssets, search, partTypeFilter]);
 
   // Overall Filament Valuation & Weight Analytics
   const filamentStats = useMemo(() => {
@@ -978,18 +1019,23 @@ export default function InventoryPage() {
 
   const resolveNormalizedAssetCategory = (
     asset: AssetItem
-  ): "packing" | "component_part" | "printer_part" | "production" => {
+  ):
+    | "packing"
+    | "printer_part"
+    | "production_part"
+    | "mechanic_part"
+    | "electronic_part"
+    | "component_part" => {
     if (isPrinterPartStockAsset(asset)) return "printer_part";
+    if (isProductionPartStockAsset(asset)) return "production_part";
+    if (isMechanicPartStockAsset(asset)) return "mechanic_part";
+    if (isElectronicPartStockAsset(asset)) return "electronic_part";
     if (isPartStockAsset(asset)) return "component_part";
-    if ((asset.category || "").toLowerCase() === "production") return "production";
     return "packing";
   };
 
-  const getSubCategoriesForAssetCategory = (cat: string) => {
-    if (cat === "component_part") return COMPONENT_PART_CATEGORIES;
-    if (cat === "printer_part") return PRINTER_PART_CATEGORIES;
-    return PACKAGING_CATEGORIES;
-  };
+  const getSubCategoriesForAssetCategory = (cat: string) =>
+    getSubCategoriesForPartOrAsset(cat);
 
   const handleQuickUpdateAssetCategory = async (
     asset: AssetItem,
@@ -1011,8 +1057,12 @@ export default function InventoryPage() {
           ? "Lainnya"
           : nextCategory === "printer_part"
           ? "other_printer_part"
-          : nextCategory === "production"
-          ? "other"
+          : nextCategory === "production_part"
+          ? "other_production_part"
+          : nextCategory === "mechanic_part"
+          ? "other_mechanic_part"
+          : nextCategory === "electronic_part"
+          ? "other_electronic_part"
           : "cardboard";
     }
 
@@ -1049,8 +1099,12 @@ export default function InventoryPage() {
           ? "Part Komponen"
           : nextCategory === "printer_part"
           ? "3D Printer Part"
-          : nextCategory === "production"
-          ? "Produksi Lain"
+          : nextCategory === "production_part"
+          ? "Production Part"
+          : nextCategory === "mechanic_part"
+          ? "Mechanic Part"
+          : nextCategory === "electronic_part"
+          ? "Electronic Part"
           : "Kemasan";
 
       triggerSuccess(
@@ -1239,24 +1293,24 @@ export default function InventoryPage() {
                 Inventaris &amp; Stok
               </span>
               <span className="text-xs text-slate-400 font-mono">
-                {items.length} Spul • {packagingAssets.length} Aset Kemasan
+                {items.length} Spul • {packagingOnlyAssets.length} Kemasan • {partOnlyAssets.length} Part
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight mt-1">
               Inventaris Spul Filamen &amp; Aset
             </h1>
             <p className="text-xs text-slate-400 mt-1 max-w-2xl">
-              Pemantauan stok spul filamen (gauge gramasi real-time), kardus packaging, dan perlengkapan produksi.
+              Pemantauan stok spul filamen (gauge gramasi real-time), kardus packaging, dan stok part produksi/mekanik/elektronik.
               Semua penambahan baru otomatis tersinkron ke Buku Kas &amp; Transaksi.
             </p>
           </div>
 
           {/* Action Buttons & Subtabs */}
           <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-auto">
-            <div className="flex bg-slate-900 p-1.5 rounded-2xl border border-slate-800 shadow-md">
+            <div className="flex flex-wrap bg-slate-900 p-1.5 rounded-2xl border border-slate-800 shadow-md gap-1">
               <button
                 onClick={() => handleSelectTab("filament")}
-                className={`px-4 py-2 text-xs font-bold rounded-xl transition-all ${
+                className={`px-3.5 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
                   activeTab === "filament"
                     ? "bg-rose-600 text-white shadow-md shadow-rose-600/30"
                     : "text-slate-400 hover:text-white"
@@ -1265,14 +1319,24 @@ export default function InventoryPage() {
                 🧵 Spul Filamen ({items.length})
               </button>
               <button
-                onClick={() => handleSelectTab("equipment")}
-                className={`px-4 py-2 text-xs font-bold rounded-xl transition-all ${
-                  activeTab === "equipment"
-                    ? "bg-rose-600 text-white shadow-md shadow-rose-600/30"
+                onClick={() => handleSelectTab("packaging")}
+                className={`px-3.5 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
+                  activeTab === "packaging"
+                    ? "bg-amber-600 text-white shadow-md shadow-amber-600/30"
                     : "text-slate-400 hover:text-white"
                 }`}
               >
-                📦 Kemasan &amp; Part ({packagingAssets.length})
+                📦 Kemasan ({packagingOnlyAssets.length})
+              </button>
+              <button
+                onClick={() => handleSelectTab("parts")}
+                className={`px-3.5 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
+                  activeTab === "parts"
+                    ? "bg-cyan-600 text-white shadow-md shadow-cyan-600/30"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                🧩 Part ({partOnlyAssets.length})
               </button>
             </div>
 
@@ -1298,13 +1362,26 @@ export default function InventoryPage() {
             </button>
             <button
               onClick={() => {
-                if (blockDemoAction("Tambah Stok Kemasan / Part Komponen")) return;
+                if (blockDemoAction("Tambah Stok Kemasan / Part")) return;
+                if (activeTab === "parts") {
+                  setPackagingForm((prev) => ({
+                    ...prev,
+                    category: "printer_part",
+                    partCategory: "nozzle",
+                  }));
+                } else {
+                  setPackagingForm((prev) => ({
+                    ...prev,
+                    category: "packing",
+                    partCategory: "cardboard",
+                  }));
+                }
                 setShowPackagingModal(true);
               }}
               className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm"
             >
               <Boxes className="w-3.5 h-3.5 text-amber-400" />
-              <span>+ Kemasan / Part</span>
+              <span>{activeTab === "parts" ? "+ Tambah Part" : "+ Tambah Kemasan / Part"}</span>
             </button>
             <button
               onClick={() => {
@@ -2233,15 +2310,28 @@ export default function InventoryPage() {
             )}
           </>
         ) : (
-          /* Equipment & Packaging Assets Tab */
+          /* Separated Kemasan OR Part Tab */
+          (() => {
+            const isPartsTab = activeTab === "parts";
+            const displayedAssets = isPartsTab
+              ? filteredPartAssets
+              : filteredPackagingAssets;
+
+            return (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 bg-slate-900/80 border border-slate-800 rounded-2xl text-xs text-slate-300">
               <div className="flex items-center gap-2.5">
-                <span className="text-xl">🖨️</span>
+                <span className="text-xl">{isPartsTab ? "🧩" : "📦"}</span>
                 <div>
-                  <p className="font-semibold text-white">Workshop &amp; Tools Telah Dipisahkan</p>
+                  <p className="font-semibold text-white">
+                    {isPartsTab
+                      ? "Stok Part (3D Printer Part, Production Part, Mechanic Part, Electronic Part)"
+                      : "Stok Kemasan Pengiriman (Cardboard, Bubblewrap, Mail Wrap)"}
+                  </p>
                   <p className="text-slate-400 text-[11px]">
-                    Alat pendukung (tools/drybox/glue stick) &amp; suku cadang printer kini dikelola di halaman Armada 3D Printer.
+                    {isPartsTab
+                      ? "Perubahan kategori item langsung tersinkron dua arah dengan daftar transaksi, armada printer, serta opsi part di Katalog & Order."
+                      : "Kelola stok kardus, bubblewrap, polymailer, dan perlengkapan pengemasan order."}
                   </p>
                 </div>
               </div>
@@ -2254,42 +2344,83 @@ export default function InventoryPage() {
             </div>
 
             <div className="bg-slate-900/60 rounded-3xl border border-slate-800 overflow-hidden shadow-xl">
-              <div className="p-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="p-4 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <input
                   type="text"
-                  placeholder="Cari kardus, bubblewrap, mail wrap, magnet, gantungan kunci..."
+                  placeholder={
+                    isPartsTab
+                      ? "Cari 3D printer part, production part, mechanic part, electronic part..."
+                      : "Cari kardus, bubblewrap, mail wrap, stiker..."
+                  }
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="max-w-md w-full px-4 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 focus:outline-none"
                 />
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {[
-                    { id: "all", label: "Semua" },
-                    { id: "packing", label: "Kemasan" },
-                    { id: "component_part", label: "Part Komponen Produk" },
-                    { id: "printer_part", label: "3D Printer Part" },
-                  ].map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() =>
-                        setAssetTypeFilter(
-                          f.id as "all" | "packing" | "component_part" | "printer_part"
-                        )
-                      }
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all ${
-                        assetTypeFilter === f.id
-                          ? "bg-rose-600 text-white"
-                          : "bg-slate-950 text-slate-400 hover:text-white border border-slate-800"
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                  <span className="text-xs text-slate-400 font-medium ml-2">
-                    {filteredAssets.length} Item
-                  </span>
-                </div>
+
+                {isPartsTab ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { id: "all", label: "Semua Part" },
+                      { id: "printer_part", label: "3D Printer Part" },
+                      { id: "production_part", label: "Production Part" },
+                      { id: "mechanic_part", label: "Mechanic Part" },
+                      { id: "electronic_part", label: "Electronic Part" },
+                      { id: "component_part", label: "Part Komponen" },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() =>
+                          setPartTypeFilter(
+                            f.id as
+                              | "all"
+                              | "printer_part"
+                              | "production_part"
+                              | "mechanic_part"
+                              | "electronic_part"
+                              | "component_part"
+                          )
+                        }
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+                          partTypeFilter === f.id
+                            ? "bg-cyan-600 text-white shadow-sm"
+                            : "bg-slate-950 text-slate-400 hover:text-white border border-slate-800"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                    <span className="text-xs text-slate-400 font-medium ml-2">
+                      {displayedAssets.length} Item
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { id: "all", label: "Semua Kemasan" },
+                      ...PACKAGING_CATEGORIES.map((c) => ({
+                        id: c.value,
+                        label: c.label,
+                      })),
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setPackagingSubFilter(f.id)}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+                          packagingSubFilter === f.id
+                            ? "bg-amber-600 text-white shadow-sm"
+                            : "bg-slate-950 text-slate-400 hover:text-white border border-slate-800"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                    <span className="text-xs text-slate-400 font-medium ml-2">
+                      {displayedAssets.length} Item
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="overflow-x-auto">
@@ -2305,18 +2436,22 @@ export default function InventoryPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800">
-                    {filteredAssets.length === 0 ? (
+                    {displayedAssets.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="py-10 text-center text-slate-500">
-                          Belum ada stok kemasan / part komponen / 3D printer part. Klik &quot;+ Kemasan / Part&quot; untuk menambahkan.
+                          {isPartsTab
+                            ? 'Belum ada stok part pada kategori ini. Klik "+ Tambah Part" untuk menambahkan.'
+                            : 'Belum ada stok kemasan. Klik "+ Tambah Kemasan / Part" untuk menambahkan.'}
                         </td>
                       </tr>
                     ) : (
-                      filteredAssets.map((asset) => {
+                      displayedAssets.map((asset) => {
                         const normalizedCat = resolveNormalizedAssetCategory(asset);
                         const isPrinterPart = normalizedCat === "printer_part";
+                        const isProductionPart = normalizedCat === "production_part";
+                        const isMechanicPart = normalizedCat === "mechanic_part";
+                        const isElectronicPart = normalizedCat === "electronic_part";
                         const isComponentPart = normalizedCat === "component_part";
-                        const isProduction = normalizedCat === "production";
                         const linkedPrinter = asset.printerId
                           ? printersList.find((p) => p.id === asset.printerId)
                           : undefined;
@@ -2358,25 +2493,29 @@ export default function InventoryPage() {
                                   className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase border cursor-pointer focus:outline-none disabled:opacity-50 ${
                                     isPrinterPart
                                       ? "bg-violet-500/15 text-violet-200 border-violet-500/40"
+                                      : isProductionPart
+                                      ? "bg-blue-500/15 text-blue-200 border-blue-500/40"
+                                      : isMechanicPart
+                                      ? "bg-orange-500/15 text-orange-200 border-orange-500/40"
+                                      : isElectronicPart
+                                      ? "bg-emerald-500/15 text-emerald-200 border-emerald-500/40"
                                       : isComponentPart
                                       ? "bg-cyan-500/15 text-cyan-200 border-cyan-500/40"
-                                      : isProduction
-                                      ? "bg-blue-500/15 text-blue-200 border-blue-500/40"
                                       : "bg-amber-500/15 text-amber-200 border-amber-500/40"
                                   }`}
                                 >
                                   <option value="packing" className="bg-slate-900 text-white">
                                     Kemasan
                                   </option>
-                                  <option value="component_part" className="bg-slate-900 text-white">
-                                    Part Komponen
-                                  </option>
-                                  <option value="printer_part" className="bg-slate-900 text-white">
-                                    3D Printer Part
-                                  </option>
-                                  <option value="production" className="bg-slate-900 text-white">
-                                    Produksi Lain
-                                  </option>
+                                  {PART_ASSET_CATEGORY_OPTIONS.map((opt) => (
+                                    <option
+                                      key={opt.value}
+                                      value={opt.value}
+                                      className="bg-slate-900 text-white"
+                                    >
+                                      {opt.label}
+                                    </option>
+                                  ))}
                                 </select>
 
                                 <select
@@ -2463,6 +2602,8 @@ export default function InventoryPage() {
               </div>
             </div>
           </div>
+            );
+          })()
         )}
       </main>
 
@@ -2801,9 +2942,9 @@ export default function InventoryPage() {
                   <Boxes className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-black text-base text-white">Tambah Stok Kemasan, Part Komponen &amp; 3D Printer Part</h3>
+                  <h3 className="font-black text-base text-white">Tambah Stok Kemasan &amp; Part</h3>
                   <p className="text-[11px] text-slate-400">
-                    Kelola stok kemasan, part komponen produk (magnet/gantungan), dan suku cadang 3D printer (nozzle/PEI/hotend)
+                    Kelola stok kemasan, 3D printer part, production part, mechanic part, dan electronic part
                   </p>
                 </div>
               </div>
@@ -2826,9 +2967,11 @@ export default function InventoryPage() {
                     onChange={(e) => {
                       const cat = e.target.value as
                         | "packing"
-                        | "component_part"
                         | "printer_part"
-                        | "production";
+                        | "production_part"
+                        | "mechanic_part"
+                        | "electronic_part"
+                        | "component_part";
                       setPackagingForm((prev) => ({
                         ...prev,
                         category: cat,
@@ -2839,15 +2982,21 @@ export default function InventoryPage() {
                             ? "Magnet"
                             : cat === "printer_part"
                             ? "nozzle"
-                            : "other",
+                            : cat === "production_part"
+                            ? "filament_accessory"
+                            : cat === "mechanic_part"
+                            ? "fastener_bolt"
+                            : "microcontroller_pcb",
                       }));
                     }}
                     className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                   >
                     <option value="packing">Kemasan (Cardboard, Bubblewrap, Mail Wrap)</option>
-                    <option value="component_part">Part Komponen Produk (Magnet, Gantungan, Baut)</option>
                     <option value="printer_part">3D Printer Part (Nozzle, Bed Plate, Hotend, Belt)</option>
-                    <option value="production">Perlengkapan Produksi Lain</option>
+                    <option value="production_part">Production Part (Finishing, Jig, Aksesoris Produksi)</option>
+                    <option value="mechanic_part">Mechanic Part (Baut, Bearing, Per, Gear, Magnet)</option>
+                    <option value="electronic_part">Electronic Part (MCU, Sensor, LED, Motor, Kabel)</option>
+                    <option value="component_part">Part Komponen Produk</option>
                   </select>
                 </div>
 
@@ -2862,23 +3011,11 @@ export default function InventoryPage() {
                     }
                     className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                   >
-                    {packagingForm.category === "component_part"
-                      ? COMPONENT_PART_CATEGORIES.map((c) => (
-                          <option key={c.value} value={c.value}>
-                            {c.label}
-                          </option>
-                        ))
-                      : packagingForm.category === "printer_part"
-                      ? PRINTER_PART_CATEGORIES.map((c) => (
-                          <option key={c.value} value={c.value}>
-                            {c.label}
-                          </option>
-                        ))
-                      : PACKAGING_CATEGORIES.map((c) => (
-                          <option key={c.value} value={c.value}>
-                            {c.label}
-                          </option>
-                        ))}
+                    {getSubCategoriesForPartOrAsset(packagingForm.category).map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -2916,6 +3053,12 @@ export default function InventoryPage() {
                       ? "Contoh: Magnet Neodymium N52, Ring Gantungan Kunci"
                       : packagingForm.category === "printer_part"
                       ? "Contoh: Hardened Steel Nozzle 0.4mm, Textured PEI Plate"
+                      : packagingForm.category === "production_part"
+                      ? "Contoh: PTFE Tube 4mm, Amplas Grid 400, Lem Epoxy"
+                      : packagingForm.category === "mechanic_part"
+                      ? "Contoh: Bearing 608ZZ, Baut M3x12mm, Per Pegas"
+                      : packagingForm.category === "electronic_part"
+                      ? "Contoh: ESP32 DevKit, Limit Switch, LED Strip 5V"
                       : "Contoh: Cardboard 20X15X10, Bubblewrap 30cm, Mail Wrap 30X50"
                   }
                   value={packagingForm.name}

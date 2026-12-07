@@ -82,6 +82,36 @@ function buildAssetInsertForCategory(params: {
       notes: `Dari transaksi Part Komponen: ${params.description}`,
     };
   }
+  if (cat === "production_part" || cat === "production_parts" || cat === "production_stuff") {
+    return {
+      ...base,
+      category: "production_part",
+      partCategory: params.partCategory || "other_production_part",
+      condition: "new",
+      size: params.size || null,
+      notes: `Dari transaksi Production Part: ${params.description}`,
+    };
+  }
+  if (cat === "mechanic_part" || cat === "mechanic_parts") {
+    return {
+      ...base,
+      category: "mechanic_part",
+      partCategory: params.partCategory || "other_mechanic_part",
+      condition: "new",
+      size: params.size || null,
+      notes: `Dari transaksi Mechanic Part: ${params.description}`,
+    };
+  }
+  if (cat === "electronic_part" || cat === "electronic_parts") {
+    return {
+      ...base,
+      category: "electronic_part",
+      partCategory: params.partCategory || "other_electronic_part",
+      condition: "new",
+      size: params.size || null,
+      notes: `Dari transaksi Electronic Part: ${params.description}`,
+    };
+  }
   if (cat === "tools") {
     return {
       ...base,

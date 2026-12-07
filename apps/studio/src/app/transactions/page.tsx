@@ -812,6 +812,24 @@ export default function TransactionsLedgerPage() {
           icon: <Cpu className="w-4 h-4 text-violet-400" />,
           colorClass: "bg-violet-500/10 text-violet-300 border-violet-500/20",
         };
+      case "production_part":
+        return {
+          label: "Production Part",
+          icon: <Box className="w-4 h-4 text-blue-400" />,
+          colorClass: "bg-blue-500/10 text-blue-300 border-blue-500/20",
+        };
+      case "mechanic_part":
+        return {
+          label: "Mechanic Part",
+          icon: <Wrench className="w-4 h-4 text-orange-400" />,
+          colorClass: "bg-orange-500/10 text-orange-300 border-orange-500/20",
+        };
+      case "electronic_part":
+        return {
+          label: "Electronic Part",
+          icon: <Cpu className="w-4 h-4 text-emerald-400" />,
+          colorClass: "bg-emerald-500/10 text-emerald-300 border-emerald-500/20",
+        };
       case "multi_item":
         return {
           label: "Multi-Item Invoice",
@@ -875,6 +893,9 @@ export default function TransactionsLedgerPage() {
         partCategory:
           it.category === "printer_part" ||
           it.category === "parts" ||
+          it.category === "production_part" ||
+          it.category === "mechanic_part" ||
+          it.category === "electronic_part" ||
           it.category === "component_part" ||
           it.category === "packaging"
             ? it.partCategory || null
@@ -1505,7 +1526,10 @@ export default function TransactionsLedgerPage() {
                 <option value="filament">Filament &amp; Bahan</option>
                 <option value="printer">Printer &amp; Mesin</option>
                 <option value="printer_part">3D Printer Part (Nozzle, Bed Plate, Hotend)</option>
-                <option value="component_part">Part Komponen Produk (Magnet, Gantungan, Baut)</option>
+                <option value="production_part">Production Part (Finishing, Jig, Aksesoris)</option>
+                <option value="mechanic_part">Mechanic Part (Baut, Bearing, Per, Gear)</option>
+                <option value="electronic_part">Electronic Part (MCU, Sensor, LED, Motor)</option>
+                <option value="component_part">Part Komponen Produk</option>
                 <option value="packaging">Kemasan (Packaging)</option>
                 <option value="production_stuff">Perlengkapan Produksi</option>
                 <option value="tools">Alat &amp; Perkakas</option>
