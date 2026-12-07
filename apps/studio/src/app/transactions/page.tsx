@@ -1433,11 +1433,20 @@ export default function TransactionsLedgerPage() {
                                   </span>
                                 )}
 
-                                <span className="text-[10px] text-slate-400 font-mono">
-                                  {new Date(tx.date).toLocaleTimeString("id-ID", {
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
+                                <span className="text-[10px] text-slate-400 font-mono inline-flex items-center gap-1">
+                                  <Calendar className="w-3 h-3 text-slate-500" />
+                                  <span>
+                                    {new Date(tx.date).toLocaleDateString("id-ID", {
+                                      day: "2-digit",
+                                      month: "short",
+                                      year: "numeric",
+                                    })}{" "}
+                                    •{" "}
+                                    {new Date(tx.date).toLocaleTimeString("id-ID", {
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })}
+                                  </span>
                                 </span>
                               </div>
                             </div>
