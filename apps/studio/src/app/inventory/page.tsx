@@ -947,6 +947,35 @@ export default function InventoryPage() {
     }
   };
 
+  const handleSetAssetStockZero = async (asset: AssetItem) => {
+    if (blockDemoAction("Kosongkan Stok (Set 0)")) return;
+    if ((asset.quantity || 0) <= 0) return;
+
+    const prevQty = asset.quantity;
+    setUpdatingAssetCatId(asset.id);
+    setAssets((prev) =>
+      prev.map((a) => (a.id === asset.id ? { ...a, quantity: 0 } : a))
+    );
+
+    try {
+      const res = await fetch(`/api/flow/assets/${asset.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quantity: 0 }),
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || "Gagal mengubah stok menjadi 0");
+      triggerSuccess(`Stok "${asset.name}" diubah menjadi 0 pcs!`);
+    } catch (err: any) {
+      setAssets((prev) =>
+        prev.map((a) => (a.id === asset.id ? { ...a, quantity: prevQty } : a))
+      );
+      alert("Error: " + err.message);
+    } finally {
+      setUpdatingAssetCatId(null);
+    }
+  };
+
   const resolveNormalizedAssetCategory = (
     asset: AssetItem
   ): "packing" | "component_part" | "printer_part" | "production" => {
@@ -2404,6 +2433,19 @@ export default function InventoryPage() {
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={(asset.quantity || 0) <= 0 || isUpdatingThis}
+                                  onClick={() => handleSetAssetStockZero(asset)}
+                                  title={
+                                    (asset.quantity || 0) <= 0
+                                      ? "Stok sudah 0"
+                                      : "Ubah stok langsung menjadi 0"
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-[11px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  Set 0
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => handleDeleteAsset(asset)}
                                   className="p-1.5 rounded-lg bg-slate-800/60 hover:bg-rose-500/15 text-slate-400 hover:text-rose-400 transition-colors"
                                   title="Hapus aset stok"
@@ -3022,14 +3064,24 @@ export default function InventoryPage() {
                 <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
                   Jumlah Stok Tersedia (Pcs / Unit)
                 </label>
-                <input
-                  type="number"
-                  min="0"
-                  value={editAssetQty}
-                  onChange={(e) => setEditAssetQty(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white font-mono focus:outline-none focus:border-emerald-500"
-                  required
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    value={editAssetQty}
+                    onChange={(e) => setEditAssetQty(e.target.value)}
+                    className="flex-1 px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white font-mono focus:outline-none focus:border-emerald-500"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setEditAssetQty("0")}
+                    className="px-3 py-2 text-xs font-bold rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 transition-colors shrink-0"
+                    title="Set jumlah stok jadi 0"
+                  >
+                    Set 0
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
