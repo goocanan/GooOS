@@ -184,6 +184,43 @@ export function isPartStockAsset(
   return false;
 }
 
+export function mapAssetCategoryToTxCategory(
+  assetCategory?: string | null,
+  partCategory?: string | null,
+  printerId?: string | null
+): string {
+  const rawCat = (assetCategory || "tool").toLowerCase();
+  if (rawCat === "printer_part" || rawCat === "printer_parts") return "printer_part";
+  if (rawCat === "component_part" || rawCat === "component_parts") return "component_part";
+  if (rawCat === "part" || rawCat === "parts") {
+    return isPrinterPartStockAsset({
+      id: "",
+      name: "",
+      category: rawCat,
+      partCategory: partCategory || null,
+      quantity: 0,
+      price: 0,
+      printerId: printerId || null,
+    })
+      ? "printer_part"
+      : "component_part";
+  }
+  if (rawCat === "tool" || rawCat === "tools") return "tools";
+  if (rawCat === "packing" || rawCat === "packaging") return "packaging";
+  if (rawCat === "production" || rawCat === "production_stuff") return "production_stuff";
+  return "other";
+}
+
+export function mapTxCategoryToAssetCategory(txCategory?: string | null): string | null {
+  const raw = (txCategory || "").toLowerCase();
+  if (raw === "printer_part" || raw === "printer_parts" || raw === "parts") return "printer_part";
+  if (raw === "component_part" || raw === "component_parts") return "component_part";
+  if (raw === "tools" || raw === "tool") return "tool";
+  if (raw === "packaging" || raw === "packing") return "packing";
+  if (raw === "production_stuff" || raw === "production") return "production";
+  return null;
+}
+
 export function isPackagingStockAsset(asset: FlowAssetItem): boolean {
   const cat = (asset.category || "").toLowerCase();
   return cat === "packing" || cat === "packaging" || cat === "production" || cat === "production_stuff";

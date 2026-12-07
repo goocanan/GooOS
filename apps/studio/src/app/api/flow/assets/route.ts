@@ -5,7 +5,11 @@ import crypto from "crypto";
 import { blockIfDemo } from "@/lib/demo-guard";
 import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { DEMO_ASSETS } from "@/lib/demo-data";
-import { isPartStockAsset, isPrinterPartStockAsset } from "@/lib/flow/order-parts";
+import {
+  isPartStockAsset,
+  isPrinterPartStockAsset,
+  mapAssetCategoryToTxCategory,
+} from "@/lib/flow/order-parts";
 
 export const dynamic = "force-dynamic";
 
@@ -161,31 +165,11 @@ export async function POST(req: NextRequest) {
     const totalAmount = numPrice * numQty;
 
     // Determine category mapping for flowTransactions
-    let txCategory = "other";
-    const rawCat = (body.category || "tool").toLowerCase();
-    if (rawCat === "printer_part" || rawCat === "printer_parts") {
-      txCategory = "printer_part";
-    } else if (rawCat === "component_part" || rawCat === "component_parts") {
-      txCategory = "component_part";
-    } else if (rawCat === "part" || rawCat === "parts") {
-      txCategory = isPrinterPartStockAsset({
-        id: newId,
-        name: body.name,
-        category: rawCat,
-        partCategory: body.partCategory || null,
-        quantity: numQty,
-        price: numPrice,
-        printerId: body.printerId || null,
-      })
-        ? "printer_part"
-        : "component_part";
-    } else if (rawCat === "tool") {
-      txCategory = "tools";
-    } else if (rawCat === "packing" || rawCat === "packaging") {
-      txCategory = "packaging";
-    } else if (rawCat === "production" || rawCat === "production_stuff") {
-      txCategory = "production_stuff";
-    }
+    const txCategory = mapAssetCategoryToTxCategory(
+      body.category,
+      body.partCategory,
+      body.printerId
+    );
 
     // Auto-sync into flowTransactions (Buku Kas & Transaksi)
     let txId: string | null = null;

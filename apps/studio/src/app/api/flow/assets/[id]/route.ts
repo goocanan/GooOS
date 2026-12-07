@@ -3,6 +3,7 @@ import { db, schema } from "@gooos/db";
 import { eq } from "drizzle-orm";
 import { blockIfDemo } from "@/lib/demo-guard";
 import { getUserAccess, isAnonymous } from "@/lib/access-guard";
+import { mapAssetCategoryToTxCategory } from "@/lib/flow/order-parts";
 
 export const dynamic = "force-dynamic";
 
@@ -74,11 +75,53 @@ export async function PATCH(
     if (body.productLink !== undefined) updateData.productLink = body.productLink;
     if (body.size !== undefined) updateData.size = body.size;
 
-    const [updated] = await db
-      .update(schema.flowAssets)
-      .set(updateData)
-      .where(eq(schema.flowAssets.id, id))
-      .returning();
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(schema.flowAssets)
+        .set(updateData)
+        .where(eq(schema.flowAssets.id, id))
+        .returning();
+
+      if (!row) return null;
+
+      // Sync category, partCategory, printerId, size, and name to linked transaction (if any)
+      const shouldSyncTx =
+        row.transactionId &&
+        body.syncTransaction !== false &&
+        (body.category !== undefined ||
+          body.partCategory !== undefined ||
+          body.printerId !== undefined ||
+          body.size !== undefined ||
+          body.name !== undefined);
+
+      if (shouldSyncTx && row.transactionId) {
+        const txUpdate: Record<string, any> = { updatedAt: new Date() };
+        if (
+          body.category !== undefined ||
+          body.partCategory !== undefined ||
+          body.printerId !== undefined
+        ) {
+          txUpdate.category = mapAssetCategoryToTxCategory(
+            row.category,
+            row.partCategory,
+            row.printerId
+          );
+        }
+        if (body.partCategory !== undefined) txUpdate.partCategory = row.partCategory;
+        if (body.printerId !== undefined) txUpdate.printerId = row.printerId;
+        if (body.size !== undefined) txUpdate.size = row.size;
+        if (body.name !== undefined) {
+          txUpdate.description = row.name + (row.size ? ` (${row.size})` : "");
+        }
+
+        await tx
+          .update(schema.flowTransactions)
+          .set(txUpdate)
+          .where(eq(schema.flowTransactions.id, row.transactionId));
+      }
+
+      return row;
+    });
 
     if (!updated) {
       return NextResponse.json(
@@ -90,6 +133,7 @@ export async function PATCH(
     return NextResponse.json({
       success: true,
       data: updated,
+      syncedTransactionId: updated.transactionId || null,
     });
   } catch (err: any) {
     return NextResponse.json(

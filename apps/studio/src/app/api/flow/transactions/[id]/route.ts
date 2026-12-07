@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { blockIfDemo } from "@/lib/demo-guard";
 import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { DEMO_TRANSACTIONS } from "@/lib/demo-data";
+import { mapTxCategoryToAssetCategory } from "@/lib/flow/order-parts";
 
 export const dynamic = "force-dynamic";
 
@@ -92,11 +93,41 @@ export async function PATCH(
     if (body.orderId !== undefined) updateData.orderId = body.orderId;
     if (body.batchId !== undefined) updateData.batchId = body.batchId;
 
-    const [updated] = await db
-      .update(schema.flowTransactions)
-      .set(updateData)
-      .where(eq(schema.flowTransactions.id, id))
-      .returning();
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(schema.flowTransactions)
+        .set(updateData)
+        .where(eq(schema.flowTransactions.id, id))
+        .returning();
+
+      if (!row) return null;
+
+      // Two-way sync: if category / partCategory / size / printerId changes on transaction, sync linked inventory asset(s)
+      const nextAssetCat =
+        body.category !== undefined ? mapTxCategoryToAssetCategory(row.category) : null;
+      const shouldSyncAsset =
+        nextAssetCat !== null ||
+        body.partCategory !== undefined ||
+        body.printerId !== undefined ||
+        body.size !== undefined;
+
+      if (shouldSyncAsset) {
+        const assetUpdate: Record<string, any> = { updatedAt: new Date() };
+        if (nextAssetCat) assetUpdate.category = nextAssetCat;
+        if (body.partCategory !== undefined) assetUpdate.partCategory = row.partCategory;
+        if (body.printerId !== undefined) assetUpdate.printerId = row.printerId;
+        if (body.size !== undefined) assetUpdate.size = row.size;
+
+        if (Object.keys(assetUpdate).length > 1) {
+          await tx
+            .update(schema.flowAssets)
+            .set(assetUpdate)
+            .where(eq(schema.flowAssets.transactionId, id));
+        }
+      }
+
+      return row;
+    });
 
     if (!updated) {
       return NextResponse.json(

@@ -207,6 +207,7 @@ interface AssetItem {
   category: string;
   partCategory?: string | null;
   printerId?: string | null;
+  transactionId?: string | null;
   quantity: number;
   price: number;
   notes: string | null;
@@ -529,6 +530,7 @@ export default function InventoryPage() {
     productLink: "",
   });
   const [syncPackagingTx, setSyncPackagingTx] = useState(true);
+  const [updatingAssetCatId, setUpdatingAssetCatId] = useState<string | null>(null);
   const [editingAsset, setEditingAsset] = useState<AssetItem | null>(null);
   const [editAssetQty, setEditAssetQty] = useState<string>("");
   const [editAssetPrice, setEditAssetPrice] = useState<string>("");
@@ -942,6 +944,98 @@ export default function InventoryPage() {
       setEditingAsset(null);
     } catch (err: any) {
       alert("Error: " + err.message);
+    }
+  };
+
+  const resolveNormalizedAssetCategory = (
+    asset: AssetItem
+  ): "packing" | "component_part" | "printer_part" | "production" => {
+    if (isPrinterPartStockAsset(asset)) return "printer_part";
+    if (isPartStockAsset(asset)) return "component_part";
+    if ((asset.category || "").toLowerCase() === "production") return "production";
+    return "packing";
+  };
+
+  const getSubCategoriesForAssetCategory = (cat: string) => {
+    if (cat === "component_part") return COMPONENT_PART_CATEGORIES;
+    if (cat === "printer_part") return PRINTER_PART_CATEGORIES;
+    return PACKAGING_CATEGORIES;
+  };
+
+  const handleQuickUpdateAssetCategory = async (
+    asset: AssetItem,
+    nextCategory: string,
+    explicitPartCategory?: string | null
+  ) => {
+    if (blockDemoAction("Ubah Kategori Item")) return;
+
+    const validSubOptions = getSubCategoriesForAssetCategory(nextCategory);
+    let nextPartCategory =
+      explicitPartCategory !== undefined ? explicitPartCategory : asset.partCategory;
+
+    if (
+      explicitPartCategory === undefined &&
+      (!nextPartCategory || !validSubOptions.some((opt) => opt.value === nextPartCategory))
+    ) {
+      nextPartCategory =
+        nextCategory === "component_part"
+          ? "Lainnya"
+          : nextCategory === "printer_part"
+          ? "other_printer_part"
+          : nextCategory === "production"
+          ? "other"
+          : "cardboard";
+    }
+
+    const previousSnapshot = asset;
+    setUpdatingAssetCatId(asset.id);
+    setAssets((prev) =>
+      prev.map((a) =>
+        a.id === asset.id
+          ? { ...a, category: nextCategory, partCategory: nextPartCategory || null }
+          : a
+      )
+    );
+
+    try {
+      const res = await fetch(`/api/flow/assets/${asset.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: nextCategory,
+          partCategory: nextPartCategory || null,
+        }),
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || "Gagal mengubah kategori");
+
+      if (json.data) {
+        setAssets((prev) =>
+          prev.map((a) => (a.id === asset.id ? { ...a, ...json.data } : a))
+        );
+      }
+
+      const catLabel =
+        nextCategory === "component_part"
+          ? "Part Komponen"
+          : nextCategory === "printer_part"
+          ? "3D Printer Part"
+          : nextCategory === "production"
+          ? "Produksi Lain"
+          : "Kemasan";
+
+      triggerSuccess(
+        json.syncedTransactionId
+          ? `Kategori "${asset.name}" diubah ke ${catLabel} & tersinkron ke Transaksi!`
+          : `Kategori "${asset.name}" diubah ke ${catLabel}!`
+      );
+    } catch (err: any) {
+      setAssets((prev) =>
+        prev.map((a) => (a.id === asset.id ? previousSnapshot : a))
+      );
+      alert("Error: " + err.message);
+    } finally {
+      setUpdatingAssetCatId(null);
     }
   };
 
@@ -2190,48 +2284,97 @@ export default function InventoryPage() {
                       </tr>
                     ) : (
                       filteredAssets.map((asset) => {
-                        const isPrinterPart = isPrinterPartStockAsset(asset);
-                        const isComponentPart = !isPrinterPart && isPartStockAsset(asset);
+                        const normalizedCat = resolveNormalizedAssetCategory(asset);
+                        const isPrinterPart = normalizedCat === "printer_part";
+                        const isComponentPart = normalizedCat === "component_part";
+                        const isProduction = normalizedCat === "production";
                         const linkedPrinter = asset.printerId
                           ? printersList.find((p) => p.id === asset.printerId)
                           : undefined;
-                        const subCatLabel =
-                          PRINTER_PART_CATEGORIES.find((c) => c.value === asset.partCategory)?.label ||
-                          PACKAGING_CATEGORIES.find((c) => c.value === asset.partCategory)?.label ||
-                          asset.partCategory;
+                        const subCatOptions = getSubCategoriesForAssetCategory(normalizedCat);
+                        const hasCustomSubCat =
+                          Boolean(asset.partCategory) &&
+                          !subCatOptions.some((c) => c.value === asset.partCategory);
+                        const isUpdatingThis = updatingAssetCatId === asset.id;
                         const isOut = (asset.quantity || 0) <= 0;
                         return (
                           <tr key={asset.id} className="hover:bg-slate-800/40 transition-colors">
                             <td className="py-3 px-4">
                               <div className="font-bold text-white">{asset.name}</div>
-                              {linkedPrinter && (
-                                <div className="text-[10px] text-violet-300 mt-0.5">
-                                  🖨️ {linkedPrinter.name}
-                                </div>
-                              )}
+                              <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                                {linkedPrinter && (
+                                  <span className="text-[10px] text-violet-300">
+                                    🖨️ {linkedPrinter.name}
+                                  </span>
+                                )}
+                                {asset.transactionId && (
+                                  <span
+                                    className="text-[10px] text-emerald-400/80"
+                                    title="Terhubung dengan catatan transaksi — perubahan kategori otomatis tersinkron ke /transactions"
+                                  >
+                                    🔗 Sync Transaksi
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="py-3 px-4">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                <select
+                                  value={normalizedCat}
+                                  disabled={isUpdatingThis}
+                                  onChange={(e) =>
+                                    handleQuickUpdateAssetCategory(asset, e.target.value)
+                                  }
+                                  title="Ubah kategori item (otomatis sinkron ke daftar Transaksi)"
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase border cursor-pointer focus:outline-none disabled:opacity-50 ${
                                     isPrinterPart
-                                      ? "bg-violet-500/15 text-violet-300 border border-violet-500/30"
+                                      ? "bg-violet-500/15 text-violet-200 border-violet-500/40"
                                       : isComponentPart
-                                      ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
-                                      : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                                      ? "bg-cyan-500/15 text-cyan-200 border-cyan-500/40"
+                                      : isProduction
+                                      ? "bg-blue-500/15 text-blue-200 border-blue-500/40"
+                                      : "bg-amber-500/15 text-amber-200 border-amber-500/40"
                                   }`}
                                 >
-                                  {isPrinterPart
-                                    ? "3D Printer Part"
-                                    : isComponentPart
-                                    ? "Part Komponen"
-                                    : "Kemasan"}
-                                </span>
-                                {subCatLabel && (
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-300">
-                                    {subCatLabel}
-                                  </span>
-                                )}
+                                  <option value="packing" className="bg-slate-900 text-white">
+                                    Kemasan
+                                  </option>
+                                  <option value="component_part" className="bg-slate-900 text-white">
+                                    Part Komponen
+                                  </option>
+                                  <option value="printer_part" className="bg-slate-900 text-white">
+                                    3D Printer Part
+                                  </option>
+                                  <option value="production" className="bg-slate-900 text-white">
+                                    Produksi Lain
+                                  </option>
+                                </select>
+
+                                <select
+                                  value={asset.partCategory || ""}
+                                  disabled={isUpdatingThis}
+                                  onChange={(e) =>
+                                    handleQuickUpdateAssetCategory(
+                                      asset,
+                                      normalizedCat,
+                                      e.target.value || null
+                                    )
+                                  }
+                                  title="Ubah jenis / sub-kategori item"
+                                  className="px-2 py-1 rounded-lg text-[10px] font-semibold bg-slate-900 text-slate-200 border border-slate-700 cursor-pointer focus:outline-none focus:border-rose-500 disabled:opacity-50"
+                                >
+                                  <option value="">-- Jenis Item --</option>
+                                  {hasCustomSubCat && asset.partCategory && (
+                                    <option value={asset.partCategory}>
+                                      {asset.partCategory}
+                                    </option>
+                                  )}
+                                  {subCatOptions.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
                               </div>
                             </td>
                             <td className="py-3 px-4 text-slate-400 font-mono">{asset.size || "-"}</td>
