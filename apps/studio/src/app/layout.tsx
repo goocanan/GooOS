@@ -68,7 +68,7 @@ export default function RootLayout({
         {children}
         <GooScrollNav />
         <PwaInstaller />
-        <GooCyberpunkThemeToggle />
+        <GooCyberpunkThemeToggle headless />
       </body>
     </html>
   );

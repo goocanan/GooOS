@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState, useEffect, useRef } from "react";
 import { GOO_APPS } from "@/config/apps.config";
 import { GooLogo } from "@/components/GooLogo";
+import { GooCyberpunkThemeToggle } from "@/components/GooCyberpunkThemeToggle";
 import { useDemoMode } from "@/hooks/use-demo-mode";
 import { DemoNoticeBanner } from "@/components/DemoNoticeBanner";
 import { signOut, signIn } from "@/lib/auth-client";
@@ -564,6 +565,8 @@ export function GooNavbar() {
             {!isSidebarCollapsed && <span>Pengaturan GooOS</span>}
           </Link>
 
+          <GooCyberpunkThemeToggle collapsed={isSidebarCollapsed} />
+
           {/* 3. MENU AKUN (Dipojok kiri bawah) */}
           <div className="relative pt-1 border-t border-slate-800/80">
             {user ? (
@@ -746,6 +749,8 @@ export function GooNavbar() {
                 <Settings className="w-4 h-4 text-slate-400" />
                 <span>Pengaturan GooOS</span>
               </Link>
+
+              <GooCyberpunkThemeToggle />
 
               {user ? (
                 <button

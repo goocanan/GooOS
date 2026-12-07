@@ -1045,7 +1045,7 @@ export default function TransactionsLedgerPage() {
         </div>
       )}
 
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 space-y-6 overflow-x-hidden">
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 pb-28 md:pb-24 space-y-6 overflow-x-hidden">
         {/* Header Section */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -2470,6 +2470,21 @@ export default function TransactionsLedgerPage() {
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* Floating Tambah Transaksi Baru (positioned cleanly above GooScrollNav) */}
+      {!showAddModal && !selectedTx && (
+        <div className="fixed right-3.5 sm:right-6 bottom-36 md:bottom-24 z-30">
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-2 px-4 py-2.5 sm:py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-2xl shadow-rose-600/40 border border-rose-400/40 active:scale-95 transition-all cursor-pointer"
+            title={isDemo ? "Mode Demo: Hanya Lihat" : "Tambah Transaksi Baru"}
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <span>{isDemo ? "🔒 Transaksi Baru" : "Tambah Transaksi Baru"}</span>
+          </button>
         </div>
       )}
 
