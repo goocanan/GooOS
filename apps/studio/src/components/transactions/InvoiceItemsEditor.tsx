@@ -92,6 +92,8 @@ interface InvoiceItemsEditorProps {
   onChangeItems: (next: InvoiceItemDraft[]) => void;
   shippingCostInput: string;
   onChangeShippingCost: (val: string) => void;
+  otherFeeInput: string;
+  onChangeOtherFee: (val: string) => void;
   totalPaidInput: string;
   onChangeTotalPaid: (val: string) => void;
   printersList: Array<{ id: string; name: string; model: string }>;
@@ -106,6 +108,8 @@ export function InvoiceItemsEditor({
   onChangeItems,
   shippingCostInput,
   onChangeShippingCost,
+  otherFeeInput,
+  onChangeOtherFee,
   totalPaidInput,
   onChangeTotalPaid,
   printersList,
@@ -128,7 +132,8 @@ export function InvoiceItemsEditor({
   const effectiveTotalPaid =
     totalPaidInput.trim() === ""
       ? normalizedInputs.reduce((acc, it) => acc + it.unitPrice * it.quantity, 0) +
-        Math.max(0, parseFloat(shippingCostInput) || 0)
+        Math.max(0, parseFloat(shippingCostInput) || 0) +
+        Math.max(0, parseFloat(otherFeeInput) || 0)
       : Math.max(0, parseFloat(totalPaidInput) || 0);
 
   const breakdown = useMemo(
@@ -136,9 +141,10 @@ export function InvoiceItemsEditor({
       calculateInvoicePricingBreakdown(
         normalizedInputs,
         shippingCostInput,
-        effectiveTotalPaid
+        effectiveTotalPaid,
+        otherFeeInput
       ),
-    [normalizedInputs, shippingCostInput, effectiveTotalPaid]
+    [normalizedInputs, shippingCostInput, effectiveTotalPaid, otherFeeInput]
   );
 
   const updateItem = (idx: number, patch: Partial<InvoiceItemDraft>) => {
@@ -727,7 +733,7 @@ export function InvoiceItemsEditor({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-bold text-white">
             <Tag className="w-4 h-4 text-emerald-400" />
-            <span>Ringkasan Invoice, Ongkir &amp; Diskon Marketplace</span>
+            <span>Ringkasan Invoice, Ongkir, Proteksi &amp; Diskon Marketplace</span>
           </div>
           <button
             type="button"
@@ -736,22 +742,23 @@ export function InvoiceItemsEditor({
                 String(
                   Math.round(
                     breakdown.originalTotal +
-                      (parseFloat(shippingCostInput) || 0)
+                      (parseFloat(shippingCostInput) || 0) +
+                      (parseFloat(otherFeeInput) || 0)
                   )
                 )
               )
             }
             className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 cursor-pointer"
           >
-            Samakan dgn Asli + Ongkir
+            Samakan dgn Asli + Ongkir + Biaya Lain
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1 flex items-center gap-1">
               <Truck className="w-3 h-3 text-amber-400" />
-              Ongkir Invoice (Rp, isi manual)
+              Ongkir Invoice (Rp)
             </label>
             <input
               type="number"
@@ -764,8 +771,22 @@ export function InvoiceItemsEditor({
           </div>
 
           <div>
+            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+              Biaya Lainnya / Asuransi &amp; Proteksi (Rp)
+            </label>
+            <input
+              type="number"
+              min="0"
+              placeholder="0 (proteksi / asuransi)"
+              value={otherFeeInput}
+              onChange={(e) => onChangeOtherFee(e.target.value)}
+              className="w-full px-3 py-2 text-xs font-mono rounded-xl bg-slate-900 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+
+          <div>
             <label className="block text-[10px] font-bold text-emerald-400 uppercase mb-1">
-              Total Dibayar per Invoice (Termasuk Ongkir) (Rp){" "}
+              Total Dibayar per Invoice (Rp){" "}
               <span className="text-rose-400">*</span>
             </label>
             <input
@@ -774,7 +795,8 @@ export function InvoiceItemsEditor({
               placeholder={String(
                 Math.round(
                   breakdown.originalTotal +
-                    (parseFloat(shippingCostInput) || 0)
+                    (parseFloat(shippingCostInput) || 0) +
+                    (parseFloat(otherFeeInput) || 0)
                 )
               )}
               value={totalPaidInput}
@@ -792,7 +814,7 @@ export function InvoiceItemsEditor({
             </span>
           </div>
           <div className="flex justify-between items-center text-slate-400">
-            <span>Total Dibayar - Ongkir (Harga Setelah Ongkir):</span>
+            <span>Harga Barang Setelah Ongkir &amp; Biaya Lain:</span>
             <span className="font-bold text-sky-300">
               Rp {Math.round(breakdown.subtotalAfterShipping).toLocaleString()}
             </span>
@@ -800,6 +822,10 @@ export function InvoiceItemsEditor({
           <div className="flex justify-between items-center text-slate-400">
             <span>Ongkir Tercatat:</span>
             <span>Rp {Math.round(breakdown.shippingCost).toLocaleString()}</span>
+          </div>
+          <div className="flex justify-between items-center text-slate-400">
+            <span>Biaya Lainnya (Asuransi / Proteksi Produk):</span>
+            <span>Rp {Math.round(breakdown.otherFee).toLocaleString()}</span>
           </div>
 
           {breakdown.discountTotal > 0 ? (

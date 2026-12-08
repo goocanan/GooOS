@@ -10,8 +10,10 @@ export interface SavingsTransactionLike {
   amount: number;
   category?: string;
   marketplaceSource?: string | null;
+  storeName?: string | null;
   originalAmount?: number | null;
   shippingCost?: number | null;
+  otherFee?: number | null;
   subtotalAfterShipping?: number | null;
   discountAmount?: number | null;
   invoiceItems?: any[] | null;
@@ -40,6 +42,7 @@ export function MarketplaceSavingsCard({
       let totalOriginal = 0;
       let totalAfterShipping = 0;
       let totalShipping = 0;
+      let totalOtherFee = 0;
       let discountedInvoiceCount = 0;
       let invoiceCount = 0;
 
@@ -70,13 +73,15 @@ export function MarketplaceSavingsCard({
 
         const orig = Number(tx.originalAmount ?? tx.amount ?? 0);
         const ship = Math.max(0, Number(tx.shippingCost || 0));
+        const other = Math.max(0, Number(tx.otherFee || 0));
         const afterShip = Number(
-          tx.subtotalAfterShipping ?? Math.max(0, Number(tx.amount || 0) - ship)
+          tx.subtotalAfterShipping ?? Math.max(0, Number(tx.amount || 0) - ship - other)
         );
 
         invoiceCount += 1;
         totalOriginal += orig;
         totalShipping += ship;
+        totalOtherFee += other;
         totalAfterShipping += afterShip;
         totalSavings += discount;
         if (discount > 0) discountedInvoiceCount += 1;
@@ -117,6 +122,7 @@ export function MarketplaceSavingsCard({
         totalOriginal,
         totalAfterShipping,
         totalShipping,
+        totalOtherFee,
         discountedInvoiceCount,
         invoiceCount,
         avgPercent,
@@ -242,11 +248,17 @@ export function MarketplaceSavingsCard({
                 <div className="p-3 rounded-2xl bg-slate-950/70 border border-slate-800">
                   <div className="text-[10px] text-slate-400 font-semibold flex items-center gap-1">
                     <Truck className="w-3 h-3 text-slate-400" />
-                    Total Ongkir Invoice
+                    Ongkir &amp; Proteksi/Lainnya
                   </div>
                   <div className="font-mono font-black text-amber-300 text-sm mt-0.5">
-                    Rp {Math.round(activeAgg.totalShipping).toLocaleString()}
+                    Rp {Math.round(activeAgg.totalShipping + activeAgg.totalOtherFee).toLocaleString()}
                   </div>
+                  {activeAgg.totalOtherFee > 0 && (
+                    <div className="text-[9px] font-mono text-slate-400 mt-0.5">
+                      Ongkir {Math.round(activeAgg.totalShipping).toLocaleString()} • Asuransi{" "}
+                      {Math.round(activeAgg.totalOtherFee).toLocaleString()}
+                    </div>
+                  )}
                 </div>
                 <div className="p-3 rounded-2xl bg-emerald-950/50 border border-emerald-500/30">
                   <div className="text-[10px] text-emerald-300 font-semibold">

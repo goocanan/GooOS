@@ -286,7 +286,8 @@ export async function POST(req: NextRequest) {
       const breakdown = calculateInvoicePricingBreakdown(
         rawItems,
         body.shippingCost,
-        body.totalPaid ?? body.amount
+        body.totalPaid ?? body.amount,
+        body.otherFee ?? 0
       );
 
       if (breakdown.originalTotal <= 0 && breakdown.totalPaid <= 0) {
@@ -301,7 +302,8 @@ export async function POST(req: NextRequest) {
         body.description,
         body.marketplaceSource,
         body.invoiceNumber,
-        breakdown.items
+        breakdown.items,
+        body.storeName
       );
       const totalQty = breakdown.items.reduce((sum, it) => sum + it.quantity, 0);
       const singleItem = breakdown.items.length === 1 ? breakdown.items[0] : null;
@@ -330,8 +332,10 @@ export async function POST(req: NextRequest) {
             size: singleItem?.size || null,
             invoiceNumber: body.invoiceNumber || null,
             marketplaceSource: body.marketplaceSource || null,
+            storeName: body.storeName || null,
             originalAmount: breakdown.originalTotal,
             shippingCost: breakdown.shippingCost,
+            otherFee: breakdown.otherFee,
             subtotalAfterShipping: breakdown.subtotalAfterShipping,
             discountAmount: breakdown.discountTotal,
             invoiceItems: breakdown.items,
@@ -484,6 +488,8 @@ export async function POST(req: NextRequest) {
       body.originalAmount !== undefined ? Number(body.originalAmount) : null;
     const numShipping =
       body.shippingCost !== undefined ? Number(body.shippingCost) : 0;
+    const numOtherFee =
+      body.otherFee !== undefined ? Number(body.otherFee) : 0;
     const numAfterShip =
       body.subtotalAfterShipping !== undefined
         ? Number(body.subtotalAfterShipping)
@@ -514,8 +520,10 @@ export async function POST(req: NextRequest) {
         size: body.size || null,
         invoiceNumber: body.invoiceNumber || null,
         marketplaceSource: body.marketplaceSource || null,
+        storeName: body.storeName || null,
         originalAmount: numOrig,
         shippingCost: numShipping,
+        otherFee: numOtherFee,
         subtotalAfterShipping: numAfterShip,
         discountAmount: numDiscount,
         invoiceItems: [],

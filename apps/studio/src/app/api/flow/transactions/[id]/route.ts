@@ -99,6 +99,8 @@ export async function PATCH(
     if (body.batchId !== undefined) updateData.batchId = body.batchId;
     if (body.invoiceNumber !== undefined) updateData.invoiceNumber = body.invoiceNumber;
     if (body.marketplaceSource !== undefined) updateData.marketplaceSource = body.marketplaceSource;
+    if (body.storeName !== undefined) updateData.storeName = body.storeName;
+    if (body.otherFee !== undefined) updateData.otherFee = Number(body.otherFee);
 
     const hasInvoiceItems =
       Array.isArray(body.invoiceItems) && body.invoiceItems.length > 0;
@@ -108,11 +110,13 @@ export async function PATCH(
       computedBreakdown = calculateInvoicePricingBreakdown(
         body.invoiceItems,
         body.shippingCost,
-        body.totalPaid ?? body.amount
+        body.totalPaid ?? body.amount,
+        body.otherFee ?? 0
       );
       updateData.amount = computedBreakdown.totalPaid;
       updateData.originalAmount = computedBreakdown.originalTotal;
       updateData.shippingCost = computedBreakdown.shippingCost;
+      updateData.otherFee = computedBreakdown.otherFee;
       updateData.subtotalAfterShipping = computedBreakdown.subtotalAfterShipping;
       updateData.discountAmount = computedBreakdown.discountTotal;
       updateData.invoiceItems = computedBreakdown.items;
@@ -125,7 +129,8 @@ export async function PATCH(
         body.description,
         body.marketplaceSource,
         body.invoiceNumber,
-        computedBreakdown.items
+        computedBreakdown.items,
+        body.storeName
       );
     }
 

@@ -75,8 +75,10 @@ interface Transaction {
   size?: string | null;
   invoiceNumber?: string | null;
   marketplaceSource?: string | null;
+  storeName?: string | null;
   originalAmount?: number | null;
   shippingCost?: number | null;
+  otherFee?: number | null;
   subtotalAfterShipping?: number | null;
   discountAmount?: number | null;
   invoiceItems?: any[] | null;
@@ -456,8 +458,10 @@ export default function TransactionsLedgerPage() {
   // Invoice Meta & Multi-Item state
   const [invoiceMeta, setInvoiceMeta] = useState({
     marketplaceSource: "shopee",
+    storeName: "",
     invoiceNumber: "",
     shippingCost: "0",
+    otherFee: "0",
     totalPaid: "",
   });
   const [invoiceItems, setInvoiceItems] = useState<InvoiceItemDraft[]>(() => [
@@ -604,6 +608,7 @@ export default function TransactionsLedgerPage() {
         const catMatch = tx.category?.toLowerCase().includes(s);
         const invMatch = tx.invoiceNumber?.toLowerCase().includes(s);
         const marketMatch = tx.marketplaceSource?.toLowerCase().includes(s);
+        const storeMatch = tx.storeName?.toLowerCase().includes(s);
         const itemMatch =
           Array.isArray(tx.invoiceItems) &&
           tx.invoiceItems.some(
@@ -611,7 +616,7 @@ export default function TransactionsLedgerPage() {
               it?.description?.toLowerCase().includes(s) ||
               it?.category?.toLowerCase().includes(s)
           );
-        if (!descMatch && !catMatch && !invMatch && !marketMatch && !itemMatch) {
+        if (!descMatch && !catMatch && !invMatch && !marketMatch && !storeMatch && !itemMatch) {
           return false;
         }
       }
@@ -931,9 +936,10 @@ export default function TransactionsLedgerPage() {
         0
       );
       const shipCost = Math.max(0, parseFloat(invoiceMeta.shippingCost) || 0);
+      const otherFeeNum = Math.max(0, parseFloat(invoiceMeta.otherFee) || 0);
       const totalPaid =
         invoiceMeta.totalPaid.trim() === ""
-          ? origTotal + shipCost
+          ? origTotal + shipCost + otherFeeNum
           : Math.max(0, parseFloat(invoiceMeta.totalPaid) || 0);
 
       try {
@@ -953,8 +959,10 @@ export default function TransactionsLedgerPage() {
             : new Date().toISOString(),
           description: formData.description.trim() || undefined,
           marketplaceSource: invoiceMeta.marketplaceSource || "shopee",
+          storeName: invoiceMeta.storeName.trim() || undefined,
           invoiceNumber: invoiceMeta.invoiceNumber.trim() || undefined,
           shippingCost: shipCost,
+          otherFee: otherFeeNum,
           totalPaid,
           amount: totalPaid,
           invoiceItems: normalizedItems,
@@ -1181,8 +1189,10 @@ export default function TransactionsLedgerPage() {
     if (Array.isArray(tx.invoiceItems) && tx.invoiceItems.length > 0) {
       setInvoiceMeta({
         marketplaceSource: tx.marketplaceSource || "shopee",
+        storeName: tx.storeName || "",
         invoiceNumber: tx.invoiceNumber || "",
         shippingCost: String(tx.shippingCost ?? 0),
+        otherFee: String(tx.otherFee ?? 0),
         totalPaid: String(tx.amount ?? ""),
       });
       setInvoiceItems(
@@ -1227,8 +1237,10 @@ export default function TransactionsLedgerPage() {
     });
     setInvoiceMeta({
       marketplaceSource: "shopee",
+      storeName: "",
       invoiceNumber: "",
       shippingCost: "0",
+      otherFee: "0",
       totalPaid: "",
     });
     setInvoiceItems([createEmptyInvoiceItem("filament", printersList[0]?.id || "")]);
@@ -1637,6 +1649,12 @@ export default function TransactionsLedgerPage() {
                                   </span>
                                 )}
 
+                                {tx.storeName && (
+                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/20">
+                                    Toko: {tx.storeName}
+                                  </span>
+                                )}
+
                                 {tx.invoiceNumber && (
                                   <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-slate-950 text-slate-300 border border-slate-800">
                                     {tx.invoiceNumber}
@@ -1718,6 +1736,9 @@ export default function TransactionsLedgerPage() {
                               const invoiceShipping = !isIncome
                                 ? Math.max(0, Number(tx.shippingCost || 0))
                                 : 0;
+                              const invoiceOtherFee = !isIncome
+                                ? Math.max(0, Number(tx.otherFee || 0))
+                                : 0;
                               const invoiceDiscountPct =
                                 invoiceOriginal > 0 && invoiceDiscount > 0
                                   ? ((invoiceDiscount / invoiceOriginal) * 100).toFixed(1)
@@ -1764,11 +1785,16 @@ export default function TransactionsLedgerPage() {
                                     </div>
                                   )}
 
-                                  {!isIncome && (invoiceShipping > 0 || invoiceOriginal > 0) && (
+                                  {!isIncome && (invoiceShipping > 0 || invoiceOtherFee > 0 || invoiceOriginal > 0) && (
                                     <span className="text-[9px] font-mono text-slate-500 mt-0.5">
-                                      Ongkir: Rp {Math.round(invoiceShipping).toLocaleString()} • Brg: Rp{" "}
+                                      Ongkir: Rp {Math.round(invoiceShipping).toLocaleString()}
+                                      {invoiceOtherFee > 0
+                                        ? ` • Asuransi/Lain: Rp ${Math.round(invoiceOtherFee).toLocaleString()}`
+                                        : ""}
+                                      {" • "}Brg: Rp{" "}
                                       {Math.round(
-                                        tx.subtotalAfterShipping ?? Math.max(0, tx.amount - invoiceShipping)
+                                        tx.subtotalAfterShipping ??
+                                          Math.max(0, tx.amount - invoiceShipping - invoiceOtherFee)
                                       ).toLocaleString()}
                                     </span>
                                   )}
@@ -1866,9 +1892,10 @@ export default function TransactionsLedgerPage() {
                     selectedTx.originalAmount ?? selectedTx.amount ?? 0
                   );
                   const shipCost = Math.max(0, Number(selectedTx.shippingCost || 0));
+                  const otherFeeAmt = Math.max(0, Number(selectedTx.otherFee || 0));
                   const afterShip = Number(
                     selectedTx.subtotalAfterShipping ??
-                      Math.max(0, selectedTx.amount - shipCost)
+                      Math.max(0, selectedTx.amount - shipCost - otherFeeAmt)
                   );
                   const discAmt = Math.max(0, Number(selectedTx.discountAmount || 0));
                   const discPct =
@@ -1883,10 +1910,15 @@ export default function TransactionsLedgerPage() {
                           <Tag className="w-4 h-4" />
                           <span>Rincian Invoice, Ongkir &amp; Penghematan Marketplace</span>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           {selectedTx.marketplaceSource && (
                             <span className="text-[10px] font-bold bg-indigo-500/15 text-indigo-300 px-2 py-0.5 rounded border border-indigo-500/30">
                               {getMarketplaceSourceLabel(selectedTx.marketplaceSource)}
+                            </span>
+                          )}
+                          {selectedTx.storeName && (
+                            <span className="text-[10px] font-bold bg-sky-500/15 text-sky-300 px-2 py-0.5 rounded border border-sky-500/30">
+                              Toko: {selectedTx.storeName}
                             </span>
                           )}
                           {selectedTx.invoiceNumber && (
@@ -1970,7 +2002,17 @@ export default function TransactionsLedgerPage() {
                           </span>
                         </div>
                         <div className="flex justify-between items-center">
-                          <span className="text-slate-400">Harga Barang Setelah Ongkir:</span>
+                          <span className="text-slate-400">
+                            Biaya Lainnya (Asuransi / Proteksi Produk):
+                          </span>
+                          <span className="font-bold text-amber-200">
+                            Rp {Math.round(otherFeeAmt).toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span className="text-slate-400">
+                            Harga Barang Setelah Ongkir &amp; Biaya Lain:
+                          </span>
                           <span className="font-bold text-sky-300">
                             Rp {Math.round(afterShip).toLocaleString()}
                           </span>
@@ -2257,8 +2299,8 @@ export default function TransactionsLedgerPage() {
 
               {isInvoiceMode ? (
                 <div className="space-y-4">
-                  {/* Header Invoice: Marketplace Source, Invoice Number, Date, Optional Title */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950/70 p-3.5 rounded-2xl border border-slate-800">
+                  {/* Header Invoice: Marketplace Source, Store Name, Invoice Number, Date, Optional Title */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-950/70 p-3.5 rounded-2xl border border-slate-800">
                     <div>
                       <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
                         Sumber / Marketplace
@@ -2279,6 +2321,24 @@ export default function TransactionsLedgerPage() {
                           </option>
                         ))}
                       </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                        Nama Toko
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: eSUN Official Store"
+                        value={invoiceMeta.storeName}
+                        onChange={(e) =>
+                          setInvoiceMeta((prev) => ({
+                            ...prev,
+                            storeName: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-900 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      />
                     </div>
 
                     <div>
@@ -2314,7 +2374,7 @@ export default function TransactionsLedgerPage() {
                       />
                     </div>
 
-                    <div className="sm:col-span-3">
+                    <div className="sm:col-span-2 lg:col-span-4">
                       <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
                         Catatan / Nama Invoice (Opsional — otomatis dirangkum dari item jika kosong)
                       </label>
@@ -2339,6 +2399,10 @@ export default function TransactionsLedgerPage() {
                     shippingCostInput={invoiceMeta.shippingCost}
                     onChangeShippingCost={(val) =>
                       setInvoiceMeta((prev) => ({ ...prev, shippingCost: val }))
+                    }
+                    otherFeeInput={invoiceMeta.otherFee}
+                    onChangeOtherFee={(val) =>
+                      setInvoiceMeta((prev) => ({ ...prev, otherFee: val }))
                     }
                     totalPaidInput={invoiceMeta.totalPaid}
                     onChangeTotalPaid={(val) =>

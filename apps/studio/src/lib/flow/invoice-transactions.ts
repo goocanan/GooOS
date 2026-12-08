@@ -35,6 +35,7 @@ export interface ComputedInvoiceItem extends TransactionInvoiceItemInput {
 export interface InvoicePricingBreakdown {
   originalTotal: number;
   shippingCost: number;
+  otherFee: number;
   totalPaid: number;
   subtotalAfterShipping: number;
   discountTotal: number;
@@ -136,7 +137,8 @@ export function distributeDiscountEqually(
 export function calculateInvoicePricingBreakdown(
   rawItems: TransactionInvoiceItemInput[],
   shippingCostInput: number | string | null | undefined,
-  totalPaidInput: number | string | null | undefined
+  totalPaidInput: number | string | null | undefined,
+  otherFeeInput: number | string | null | undefined = 0
 ): InvoicePricingBreakdown {
   const normalized = rawItems.map((item) => {
     const quantity = Math.max(1, Math.round(Number(item.quantity) || 1));
@@ -152,8 +154,9 @@ export function calculateInvoicePricingBreakdown(
 
   const originalTotal = normalized.reduce((acc, it) => acc + it.originalTotal, 0);
   const shippingCost = Math.max(0, Number(shippingCostInput) || 0);
+  const otherFee = Math.max(0, Number(otherFeeInput) || 0);
   const totalPaid = Math.max(0, Number(totalPaidInput) || 0);
-  const subtotalAfterShipping = Math.max(0, totalPaid - shippingCost);
+  const subtotalAfterShipping = Math.max(0, totalPaid - shippingCost - otherFee);
 
   const discountTotal =
     subtotalAfterShipping < originalTotal
@@ -188,6 +191,7 @@ export function calculateInvoicePricingBreakdown(
   return {
     originalTotal,
     shippingCost,
+    otherFee,
     totalPaid,
     subtotalAfterShipping,
     discountTotal,
@@ -214,7 +218,8 @@ export function deriveInvoiceDescription(
   customDesc: string | null | undefined,
   marketplaceSource: string | null | undefined,
   invoiceNumber: string | null | undefined,
-  items: Array<{ description?: string; quantity?: number }>
+  items: Array<{ description?: string; quantity?: number }>,
+  storeName?: string | null
 ): string {
   if (customDesc && customDesc.trim()) return customDesc.trim();
   const itemSummary = items
@@ -228,7 +233,8 @@ export function deriveInvoiceDescription(
   const extraCount = items.length > 3 ? ` +${items.length - 3} item lainnya` : "";
   const prefixParts: string[] = [];
   if (marketplaceSource) prefixParts.push(getMarketplaceSourceLabel(marketplaceSource));
+  if (storeName && storeName.trim()) prefixParts.push(storeName.trim());
   if (invoiceNumber && invoiceNumber.trim()) prefixParts.push(`#${invoiceNumber.trim()}`);
-  const prefix = prefixParts.length > 0 ? `[${prefixParts.join(" ")}] ` : "";
+  const prefix = prefixParts.length > 0 ? `[${prefixParts.join(" • ")}] ` : "";
   return `${prefix}${itemSummary}${extraCount}`.trim() || "Transaksi Invoice";
 }
