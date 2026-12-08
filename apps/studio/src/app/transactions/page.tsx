@@ -90,6 +90,43 @@ interface Summary {
   netProfit: number;
 }
 
+function CashflowBreakdownBadges({
+  income,
+  expense,
+  net,
+}: {
+  income: number;
+  expense: number;
+  net: number;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 font-mono">
+      <span
+        className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+        title="Total Pemasukan (+)"
+      >
+        + Rp {Math.round(income).toLocaleString()}
+      </span>
+      <span
+        className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20"
+        title="Total Pengeluaran (-)"
+      >
+        - Rp {Math.round(expense).toLocaleString()}
+      </span>
+      <span
+        className={`text-xs font-black px-2.5 py-1 rounded-full border ${
+          net >= 0
+            ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+            : "bg-rose-500/15 text-rose-300 border-rose-500/30"
+        }`}
+        title="Total Selisih ((+) - (-))"
+      >
+        Selisih: {net >= 0 ? "+" : "-"} Rp {Math.abs(Math.round(net)).toLocaleString()}
+      </span>
+    </div>
+  );
+}
+
 interface TransactionOrderInfo {
   hasOrder: boolean;
   orderNumber?: string;
@@ -713,7 +750,7 @@ export default function TransactionsLedgerPage() {
   const groupedTransactions = useMemo(() => {
     const grouped: Record<
       string,
-      { label: string; items: Transaction[]; sum: number }
+      { label: string; items: Transaction[]; incomeSum: number; expenseSum: number; sum: number }
     > = {};
 
     const sorted = [...filteredTransactions].sort(
@@ -744,10 +781,22 @@ export default function TransactionsLedgerPage() {
       }
 
       if (!grouped[groupKey]) {
-        grouped[groupKey] = { label: groupLabel, items: [], sum: 0 };
+        grouped[groupKey] = {
+          label: groupLabel,
+          items: [],
+          incomeSum: 0,
+          expenseSum: 0,
+          sum: 0,
+        };
       }
       grouped[groupKey]!.items.push(tx);
-      grouped[groupKey]!.sum += tx.type === "income" ? tx.amount : -tx.amount;
+      if (tx.type === "income") {
+        grouped[groupKey]!.incomeSum += tx.amount;
+        grouped[groupKey]!.sum += tx.amount;
+      } else {
+        grouped[groupKey]!.expenseSum += tx.amount;
+        grouped[groupKey]!.sum -= tx.amount;
+      }
     });
 
     return grouped;
@@ -1445,13 +1494,20 @@ export default function TransactionsLedgerPage() {
               </div>
             </div>
 
-            {/* Total items badge */}
-            <div className="text-xs font-mono text-slate-400 shrink-0 self-end sm:self-auto">
-              Menampilkan{" "}
-              <span className="font-bold text-white">
-                {filteredTransactions.length}
-              </span>{" "}
-              transaksi
+            {/* Total items & period (+)/(-)/selisih breakdown */}
+            <div className="flex flex-wrap items-center justify-end gap-2.5 self-end sm:self-auto">
+              <CashflowBreakdownBadges
+                income={periodSummary.inflow}
+                expense={periodSummary.outflow}
+                net={periodProfit}
+              />
+              <div className="text-xs font-mono text-slate-400 shrink-0">
+                Menampilkan{" "}
+                <span className="font-bold text-white">
+                  {filteredTransactions.length}
+                </span>{" "}
+                transaksi
+              </div>
             </div>
           </div>
 
@@ -1581,7 +1637,7 @@ export default function TransactionsLedgerPage() {
                   className="bg-slate-900/60 rounded-3xl border border-slate-800 overflow-hidden shadow-xl"
                 >
                   {/* Group Header */}
-                  <div className="px-5 py-3 bg-slate-950/80 border-b border-slate-800/80 flex items-center justify-between">
+                  <div className="px-5 py-3 bg-slate-950/80 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                     <div className="flex items-center gap-3">
                       <Calendar className="w-3.5 h-3.5 text-slate-400" />
                       <h2 className="text-xs font-black uppercase tracking-wider text-slate-300">
@@ -1592,15 +1648,11 @@ export default function TransactionsLedgerPage() {
                       </span>
                     </div>
 
-                    <span
-                      className={`text-xs font-black font-mono px-2.5 py-1 rounded-full ${
-                        group.sum >= 0
-                          ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
-                          : "bg-rose-500/10 text-rose-400 border border-rose-500/20"
-                      }`}
-                    >
-                      {group.sum >= 0 ? "+" : ""} Rp {Math.round(group.sum).toLocaleString()}
-                    </span>
+                    <CashflowBreakdownBadges
+                      income={group.incomeSum}
+                      expense={group.expenseSum}
+                      net={group.sum}
+                    />
                   </div>
 
                   {/* Group Items List */}
