@@ -1081,14 +1081,15 @@ export default function OrdersPage() {
         }
       }
 
-      const price =
-        subOption?.finalPrice ||
-        subOption?.manualPrice ||
-        effectiveOpt.finalPrice ||
-        effectiveOpt.manualPrice ||
-        product.finalPrice ||
-        product.manualPrice ||
-        0;
+      const price = subOption
+        ? subOption.finalPrice ||
+          (Number(subOption.manualPrice) > 0 ? Number(subOption.manualPrice) : 0) ||
+          effectiveOpt.finalPrice ||
+          0
+        : effectiveOpt.finalPrice ||
+          (Number(effectiveOpt.manualPrice) > 0 ? Number(effectiveOpt.manualPrice) : 0) ||
+          product.finalPrice ||
+          0;
       if (price > 0) {
         setManualPrice(Number(price) * qtyOrder);
         setIsLocked(false);
@@ -1132,14 +1133,15 @@ export default function OrdersPage() {
       setOrderComponents(normalizeOrderComponents(effectiveDefault?.items || defaultOpt?.items || product.items));
       setOrderPackaging(normalizeOrderPackaging(effectiveDefault?.packagingConfig || defaultOpt?.packagingConfig));
 
-      const price =
-        defaultSub?.finalPrice ||
-        defaultSub?.manualPrice ||
-        defaultOpt?.finalPrice ||
-        defaultOpt?.manualPrice ||
-        product.finalPrice ||
-        product.manualPrice ||
-        0;
+      const price = defaultSub
+        ? defaultSub.finalPrice ||
+          (Number(defaultSub.manualPrice) > 0 ? Number(defaultSub.manualPrice) : 0) ||
+          effectiveDefault?.finalPrice ||
+          0
+        : defaultOpt?.finalPrice ||
+          (Number(defaultOpt?.manualPrice) > 0 ? Number(defaultOpt?.manualPrice) : 0) ||
+          product.finalPrice ||
+          0;
       if (price > 0) {
         setManualPrice(Number(price) * qtyOrder);
         setIsLocked(false);
@@ -5402,14 +5404,19 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                             const optName = lv.label || `Varian ${lIdx + 1}`;
                             const optSku =
                               lv.subOption?.sku || lv.parentOption.sku || product.sku || "-";
-                            const optPrice =
-                              lv.subOption?.finalPrice ||
-                              lv.subOption?.manualPrice ||
-                              lv.parentOption.finalPrice ||
-                              lv.parentOption.manualPrice ||
-                              product.finalPrice ||
-                              product.manualPrice ||
-                              0;
+                            const optPrice = lv.subOption
+                              ? lv.subOption.finalPrice ||
+                                (Number(lv.subOption.manualPrice) > 0
+                                  ? Number(lv.subOption.manualPrice)
+                                  : 0) ||
+                                lv.parentOption.finalPrice ||
+                                0
+                              : lv.parentOption.finalPrice ||
+                                (Number(lv.parentOption.manualPrice) > 0
+                                  ? Number(lv.parentOption.manualPrice)
+                                  : 0) ||
+                                product.finalPrice ||
+                                0;
                             const optWeight =
                               lv.subOption?.modelWeight ||
                               lv.parentOption.modelWeight ||
