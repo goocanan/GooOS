@@ -138,6 +138,8 @@ interface ProductOption {
   manualPrice?: number | string | null; // manual price override
   marginMode?: "margin" | "markup";
   marginPercent?: number | string;
+  /** Target net margin (%) → manualPrice dihitung otomatis: HPP / (1 - fee - margin) */
+  targetNetMargin?: number | string | null;
 
   // Farm Base Parameters for Real HPP / Overhead Analysis
   electricityCostPerKwh?: number | string;
@@ -242,6 +244,13 @@ export default function ProductCatalogPage() {
   const [expandedProductItems, setExpandedProductItems] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showAdvancedParams, setShowAdvancedParams] = useState(false);
+
+  // Target Net Margin editor (per kartu katalog + bulk edit)
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [bulkMarginPercent, setBulkMarginPercent] = useState("");
+  const [bulkApplying, setBulkApplying] = useState(false);
+  const [cardMarginInputs, setCardMarginInputs] = useState<Record<string, string>>({});
+  const [cardMarginSaving, setCardMarginSaving] = useState<string | null>(null);
 
   // Category Selection & Custom Categories State
   const [isCategoryOpen, setIsCategoryOpen] = useState(false);
@@ -569,6 +578,13 @@ export default function ProductCatalogPage() {
   }, [products, activeCategoryTab, search]);
 
   // Helper to parse numeric inputs cleanly without forcing zero when input is cleared/deleted
+  const allFilteredSelected =
+    filteredProducts.length > 0 &&
+    filteredProducts.every((p) => selectedProductIds.includes(p.id));
+
+  const toggleSelectAllFiltered = () =>
+    setSelectedProductIds(allFilteredSelected ? [] : filteredProducts.map((p) => p.id));
+
   const parseNumInput = (raw: string | number | null | undefined): any => {
     if (raw === "" || raw === null || raw === undefined) return "";
     let s = String(raw).trim();
@@ -892,6 +908,213 @@ export default function ProductCatalogPage() {
     };
   };
 
+  // ==========================================================================
+  // TARGET NET MARGIN PRICING
+  // Harga jual yang menghasilkan margin bersih (setelah fee marketplace) sesuai target.
+  //   netRevenue = price × (1 − fee/100)
+  //   profit     = netRevenue − HPP
+  //   margin     = profit / price
+  //   ⇒ price    = HPP / (1 − fee/100 − margin/100)
+  // ==========================================================================
+  const computePriceForNetMargin = (
+    hpp: number,
+    feePct: number,
+    marginPct: number
+  ): { price: number; valid: boolean; reason?: string } => {
+    const hppVal = Number(hpp) || 0;
+    const fee = Math.max(0, Number(feePct) || 0);
+    const margin = Number(marginPct) || 0;
+
+    if (hppVal <= 0) {
+      return { price: 0, valid: false, reason: "Modal HPP masih Rp 0 — lengkapi komponen & harga bahan dulu" };
+    }
+    if (margin <= 0 || margin >= 100) {
+      return { price: 0, valid: false, reason: "Margin bersih harus di antara 0% dan 100%" };
+    }
+    const denom = 1 - fee / 100 - margin / 100;
+    if (denom <= 0.05) {
+      return {
+        price: 0,
+        valid: false,
+        reason: `Fee ${fee}% + margin ${margin}% tidak bisa mencapai 100% — turunkan margin`,
+      };
+    }
+    // dibulatkan ke atas kelipatan Rp 100 supaya margin tidak pernah di bawah target
+    const price = Math.ceil(hppVal / denom / 100) * 100;
+    return { price, valid: true };
+  };
+
+  // Hitung ulang harga jual seluruh opsi & sub-opsi dari target margin bersih.
+  // Setiap varian memakai HPP-nya sendiri, jadi satu persen margin = harga berbeda per varian.
+  const buildMarginPricedOptions = (
+    options: ProductOption[],
+    marginPct: number,
+    feeFallback: number
+  ): { options: ProductOption[]; updatedCount: number; skipped: string[] } => {
+    const skipped: string[] = [];
+    let updatedCount = 0;
+
+    const priceFor = (effective: ProductOption, label: string): number | null => {
+      const costs = calculateOptionCosts({ ...effective, manualPrice: null });
+      const hpp = Number(costs?.realProductionCost) || 0;
+      const fee = Number(costs?.taxRate ?? feeFallback) || 0;
+      const calc = computePriceForNetMargin(hpp, fee, marginPct);
+      if (!calc.valid) {
+        skipped.push(label);
+        return null;
+      }
+      updatedCount += 1;
+      return calc.price;
+    };
+
+    const nextOptions = (options || []).map((opt, optIdx) => {
+      const label = opt.name || `Opsi ${optIdx + 1}`;
+      const subs = Array.isArray(opt.subOptions) ? opt.subOptions : [];
+
+      if (subs.length > 0) {
+        const nextSubs = subs.map((sub, subIdx) => {
+          const eff = resolveEffectiveOption(opt, sub);
+          const price = priceFor(eff, `${label} → ${sub?.name || `Sub ${subIdx + 1}`}`);
+          if (price === null) return sub;
+          return {
+            ...sub,
+            manualPrice: price,
+            targetNetMargin: marginPct,
+            marginPercent: marginPct,
+            finalPrice: price,
+          } as ProductSubOption;
+        });
+        return { ...opt, subOptions: nextSubs };
+      }
+
+      const price = priceFor(opt, label);
+      if (price === null) return opt;
+      return {
+        ...opt,
+        manualPrice: price,
+        targetNetMargin: marginPct,
+        marginPercent: marginPct,
+        finalPrice: price,
+      };
+    });
+
+    return { options: nextOptions, updatedCount, skipped };
+  };
+
+  const applyNetMarginToProduct = async (
+    product: Product,
+    marginPct: number,
+    opts: { reload?: boolean; silent?: boolean } = {}
+  ): Promise<boolean> => {
+    const { reload = true, silent = false } = opts;
+    if (blockDemoAction("Atur Margin Produk")) return false;
+
+    const pct = Number(marginPct);
+    if (!(pct > 0) || pct >= 100) {
+      if (!silent) showToast("Isi target margin bersih antara 1% - 99%");
+      return false;
+    }
+
+    const rawOptions = Array.isArray(product.options) ? product.options : [];
+    if (rawOptions.length === 0) {
+      if (!silent) showToast("Produk ini belum punya opsi/komponen — buka Edit Produk dulu");
+      return false;
+    }
+
+    const feeFallback = Number(product.taxRate ?? settings.defaultMarketplaceFeePercent ?? 7) || 0;
+    const { options: nextOptions, updatedCount, skipped } = buildMarginPricedOptions(
+      rawOptions,
+      pct,
+      feeFallback
+    );
+
+    if (updatedCount === 0) {
+      if (!silent) showToast("Gagal: modal HPP semua varian masih Rp 0");
+      return false;
+    }
+
+    const firstLeaf = flattenProductVariantLeaves(nextOptions)[0]?.effectiveOption;
+    try {
+      const res = await fetch(`/api/flow/products/${product.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          options: nextOptions,
+          marginPercent: Math.round(pct),
+          finalPrice: Number(firstLeaf?.finalPrice) || product.finalPrice || 0,
+        }),
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error);
+
+      if (!silent) {
+        showToast(
+          `Margin ${pct}% diterapkan ke ${updatedCount} varian${
+            skipped.length > 0 ? ` • ${skipped.length} varian dilewati (HPP 0)` : ""
+          }`
+        );
+      }
+      if (reload) await loadData();
+      return true;
+    } catch (err: any) {
+      alert("Gagal menerapkan margin: " + err.message);
+      return false;
+    }
+  };
+
+  const handleCardApplyMargin = async (product: Product) => {
+    const raw = cardMarginInputs[product.id];
+    const pct = Number(raw);
+    if (!raw || !(pct > 0)) {
+      showToast("Isi target margin bersih (%) dulu — contoh: 30");
+      return;
+    }
+    setCardMarginSaving(product.id);
+    const ok = await applyNetMarginToProduct(product, pct);
+    setCardMarginSaving(null);
+    if (ok) setCardMarginInputs((prev) => ({ ...prev, [product.id]: "" }));
+  };
+
+  const handleBulkApplyMargin = async () => {
+    const pct = Number(bulkMarginPercent);
+    if (!(pct > 0)) {
+      showToast("Isi target margin bersih (%) dulu — contoh: 30");
+      return;
+    }
+    if (selectedProductIds.length === 0) return;
+    if (blockDemoAction("Atur Margin Massal")) return;
+
+    setBulkApplying(true);
+    let okCount = 0;
+    const failed: string[] = [];
+    for (const id of selectedProductIds) {
+      const prod = products.find((p) => p.id === id);
+      if (!prod) continue;
+      const ok = await applyNetMarginToProduct(prod, pct, { reload: false, silent: true });
+      if (ok) okCount += 1;
+      else failed.push(prod.name);
+    }
+    setBulkApplying(false);
+    setSelectedProductIds([]);
+    setBulkMarginPercent("");
+    await loadData();
+
+    if (failed.length === 0) {
+      showToast(`Margin ${pct}% diterapkan ke ${okCount} produk`);
+    } else {
+      showToast(
+        `Margin ${pct}% diterapkan ke ${okCount}/${okCount + failed.length} produk • gagal: ${failed
+          .slice(0, 3)
+          .join(", ")}${failed.length > 3 ? ", ..." : ""}`
+      );
+    }
+  };
+
+  const toggleSelectProduct = (id: string) =>
+    setSelectedProductIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+
   const currentOption =
     formData.options[activeOptionIndex] || formData.options[0] || null;
   const currentSubList = Array.isArray(currentOption?.subOptions)
@@ -945,6 +1168,40 @@ export default function ProductCatalogPage() {
   // Helper to update parameter on active option (or active Level-2 sub-option)
   const handleOptionParamChange = (field: string, val: any) => {
     updateActiveTargetOption(() => ({ [field]: val }));
+  };
+
+  // Set target margin bersih (%) → manualPrice dihitung otomatis dari HPP varian aktif
+  const handleTargetNetMarginChange = (raw: string) => {
+    const costs = currentOptionCosts;
+    if (raw === "" || raw === null || raw === undefined) {
+      updateActiveTargetOption(() => ({ targetNetMargin: null }));
+      return;
+    }
+
+    const parsed = Number(raw);
+    if (isNaN(parsed)) {
+      updateActiveTargetOption(() => ({ targetNetMargin: null }));
+      return;
+    }
+
+    const calc = computePriceForNetMargin(
+      Number(costs?.realProductionCost) || 0,
+      Number(costs?.taxRate) || 0,
+      parsed
+    );
+
+    if (!calc.valid) {
+      updateActiveTargetOption(() => ({ targetNetMargin: parsed }));
+      if (calc.reason) showToast(calc.reason);
+      return;
+    }
+
+    updateActiveTargetOption(() => ({
+      targetNetMargin: parsed,
+      marginPercent: parsed,
+      marginMode: "margin",
+      manualPrice: calc.price,
+    }));
   };
 
   // Generate Unique SKU for Top-Level Product (Format: ABC-123)
@@ -1150,6 +1407,7 @@ export default function ProductCatalogPage() {
           marginMode: opt.marginMode || "margin",
           taxRate: baseTaxRate,
           marginPercent: baseMarginPct,
+          targetNetMargin: (opt as any).targetNetMargin ?? null,
           manualPrice: opt.manualPrice ?? null,
           optionGroupLabel: opt.optionGroupLabel || "Ukuran",
           subOptionGroupLabel: opt.subOptionGroupLabel || "Warna",
@@ -1182,6 +1440,7 @@ export default function ProductCatalogPage() {
                 retailPricePerHour: s?.retailPricePerHour ?? baseOptForSub.retailPricePerHour,
                 taxRate: s?.taxRate ?? baseTaxRate,
                 marginPercent: s?.marginPercent ?? baseMarginPct,
+                targetNetMargin: s?.targetNetMargin ?? null,
                 electricityCostPerKwh:
                   s?.electricityCostPerKwh ?? baseOptForSub.electricityCostPerKwh,
                 printerPowerWatt: s?.printerPowerWatt ?? baseOptForSub.printerPowerWatt,
@@ -1972,6 +2231,10 @@ export default function ProductCatalogPage() {
           totalHardwareCost: Number(costs?.totalHardwareCost) || 0,
           marginMode: opt.marginMode || "margin",
           marginPercent: Math.round(Number(costs?.realMargin ?? opt.marginPercent ?? 60)),
+          targetNetMargin:
+            opt.targetNetMargin === "" || opt.targetNetMargin === null || opt.targetNetMargin === undefined
+              ? null
+              : Number(opt.targetNetMargin),
           taxRate: Number(opt.taxRate) || 0,
           manualPrice: Number(opt.manualPrice) > 0 ? Number(opt.manualPrice) : null,
           modelWeight: Number(optWeight),
@@ -2016,6 +2279,12 @@ export default function ProductCatalogPage() {
                 retailPricePerGram: subCosts?.retailRateGram ?? baseOpt.retailPricePerGram,
                 retailPricePerHour: subCosts?.retailRateHour ?? baseOpt.retailPricePerHour,
                 taxRate: Number(sub.taxRate ?? baseOpt.taxRate) || 0,
+                targetNetMargin:
+                  sub.targetNetMargin === "" ||
+                  sub.targetNetMargin === null ||
+                  sub.targetNetMargin === undefined
+                    ? null
+                    : Number(sub.targetNetMargin),
                 manualPrice: Number(sub.manualPrice) > 0 ? Number(sub.manualPrice) : null,
                 modelWeight: Number(subCosts?.totalWeight ?? optWeight),
                 printingTime: Number(subCosts?.totalTime ?? optTime),
@@ -2328,14 +2597,90 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
 
             <button
               type="button"
+              onClick={toggleSelectAllFiltered}
+              className="px-3.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 hover:text-white hover:border-rose-500/40 text-xs font-bold whitespace-nowrap flex items-center gap-1.5 transition-all shrink-0 ml-auto"
+              title="Pilih / kosongkan semua produk yang tampil untuk edit margin massal"
+            >
+              <Check className="w-3.5 h-3.5 stroke-[3]" />
+              <span>
+                {allFilteredSelected ? "Kosongkan" : `Pilih Semua (${filteredProducts.length})`}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={openCreateModal}
-              className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold whitespace-nowrap flex items-center gap-1.5 shadow-md shadow-rose-600/30 transition-all shrink-0 ml-auto"
+              className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold whitespace-nowrap flex items-center gap-1.5 shadow-md shadow-rose-600/30 transition-all shrink-0"
             >
               <Plus className="w-3.5 h-3.5 stroke-[3]" />
               <span>+ Tambah Produk</span>
             </button>
           </div>
         </div>
+
+        {/* Bulk Edit: Target Margin Bersih untuk produk terpilih */}
+        {selectedProductIds.length > 0 && (
+          <div className="sticky top-2 z-30 flex flex-wrap items-center gap-3 bg-emerald-950/70 backdrop-blur-md border border-emerald-500/40 rounded-2xl px-4 py-3 shadow-2xl shadow-emerald-900/40 animate-in fade-in slide-in-from-top-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-200">
+              <CheckCircle2 className="w-4 h-4" />
+              {selectedProductIds.length} produk dipilih
+            </span>
+
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-bold uppercase text-emerald-300/80">
+                Target Margin Bersih
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={99}
+                value={bulkMarginPercent}
+                onChange={(e) => setBulkMarginPercent(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleBulkApplyMargin();
+                  }
+                }}
+                placeholder="30"
+                className="w-20 px-2.5 py-1.5 text-xs font-mono rounded-xl bg-slate-950 border border-emerald-500/40 text-emerald-300 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+              />
+              <span className="text-xs font-bold text-emerald-300">%</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleBulkApplyMargin}
+              disabled={bulkApplying}
+              className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-emerald-600/30 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {bulkApplying ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Memproses...
+                </>
+              ) : (
+                <>
+                  <TrendingUp className="w-3.5 h-3.5" />
+                  Terapkan ke Semua Varian
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSelectedProductIds([])}
+              disabled={bulkApplying}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white text-xs font-bold transition-all disabled:opacity-50"
+            >
+              Batal
+            </button>
+
+            <span className="text-[10px] text-emerald-300/60 ml-auto">
+              Harga jual tiap varian = HPP ÷ (1 − fee marketplace − margin)
+            </span>
+          </div>
+        )}
 
         {/* Product Cards List (Identik dengan GooFlow) */}
         {loading ? (
@@ -2546,6 +2891,21 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                           className="flex items-center gap-1.5 shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
+                          <label
+                            className={`flex items-center justify-center h-7 w-7 rounded-lg border cursor-pointer transition-all ${
+                              selectedProductIds.includes(product.id)
+                                ? "bg-rose-600/30 border-rose-500 text-rose-200"
+                                : "bg-slate-950 border-slate-800 text-slate-500 hover:border-rose-500/40"
+                            }`}
+                            title="Pilih produk untuk edit margin massal"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedProductIds.includes(product.id)}
+                              onChange={() => toggleSelectProduct(product.id)}
+                              className="w-3.5 h-3.5 accent-rose-500 cursor-pointer"
+                            />
+                          </label>
                           <button
                             onClick={() => handleCopySpecs(product)}
                             className="p-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-400 hover:text-white hover:border-slate-700 transition-all shadow-sm"
@@ -2698,6 +3058,71 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                           {product.description || product.notes}
                         </p>
                       )}
+
+                      {/* Quick Edit: Target Margin Bersih per Produk */}
+                      <div
+                        className="flex flex-wrap items-center gap-2 mb-2 pb-2 border-b border-slate-800/60"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-slate-400">
+                          <TrendingUp className="w-3 h-3 text-emerald-400" />
+                          Margin Bersih
+                        </span>
+                        <span
+                          className={`font-mono font-black text-[11px] px-2 py-0.5 rounded-lg border ${
+                            cardCosts && cardCosts.realMargin >= 25
+                              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                              : cardCosts && cardCosts.realMargin > 0
+                              ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
+                              : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                          }`}
+                          title="Margin bersih varian yang sedang dipilih pada kartu ini"
+                        >
+                          {cardCosts ? `${cardCosts.realMargin.toFixed(1)}%` : "—"}
+                        </span>
+
+                        <div className="flex items-center gap-1 ml-auto">
+                          <span className="text-[9px] font-bold uppercase text-slate-500">
+                            Target
+                          </span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            step={1}
+                            placeholder="%"
+                            value={cardMarginInputs[product.id] ?? ""}
+                            onChange={(e) =>
+                              setCardMarginInputs((prev) => ({
+                                ...prev,
+                                [product.id]: e.target.value,
+                              }))
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleCardApplyMargin(product);
+                              }
+                            }}
+                            className="w-16 px-2 py-1 text-[11px] font-mono rounded-lg bg-slate-950 border border-slate-800 text-emerald-300 placeholder-slate-600 focus:outline-none focus:border-emerald-500"
+                            title="Masukkan target margin bersih (%) untuk semua varian produk ini"
+                          />
+                          <span className="text-[10px] font-bold text-emerald-400">%</span>
+                          <button
+                            type="button"
+                            disabled={cardMarginSaving === product.id || bulkApplying}
+                            onClick={() => handleCardApplyMargin(product)}
+                            className="px-2 py-1 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-600/30 text-[10px] font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                            title="Hitung ulang harga jual semua varian dari target margin bersih"
+                          >
+                            {cardMarginSaving === product.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              "Set"
+                            )}
+                          </button>
+                        </div>
+                      </div>
 
                       {/* Specs Row & Price / Cart */}
                       <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
@@ -5883,7 +6308,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                       Fee Platform Marketplace &amp; Penetapan Harga Jual
                     </span>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 items-center">
                       <div>
                         <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
                           Fee Platform Marketplace / Pajak (%)
@@ -5961,6 +6386,52 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                         />
                         <span className="text-[9px] text-slate-500 mt-0.5 block">
                           Isi jika ingin menetapkan harga custom
+                        </span>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[10px] font-bold text-emerald-400 uppercase">
+                            Target Margin Bersih (%)
+                          </label>
+                          <div className="flex items-center gap-1">
+                            {[20, 30, 40, 50].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => handleTargetNetMarginChange(String(preset))}
+                                className="text-[9px] text-emerald-400 hover:text-emerald-300 font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded"
+                                title={`Set margin bersih ${preset}% lalu hitung harga jual otomatis`}
+                              >
+                                {preset}%
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          placeholder="Cth: 30"
+                          value={activeTargetOption.targetNetMargin ?? ""}
+                          onChange={(e) => handleTargetNetMarginChange(e.target.value)}
+                          className="w-full px-3 py-2 text-xs font-mono rounded-xl bg-slate-950 border border-emerald-500/40 text-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                        />
+                        <span className="text-[9px] text-slate-500 mt-0.5 block">
+                          {currentOptionCosts && Number(activeTargetOption.targetNetMargin) > 0
+                            ? (() => {
+                                const calc = computePriceForNetMargin(
+                                  currentOptionCosts.realProductionCost,
+                                  currentOptionCosts.taxRate,
+                                  Number(activeTargetOption.targetNetMargin)
+                                );
+                                return calc.valid
+                                  ? `Harga jual: ${formatIDR(calc.price)} → margin ${Number(
+                                      activeTargetOption.targetNetMargin
+                                    )}% dari harga`
+                                  : calc.reason || "Target margin tidak valid";
+                              })()
+                            : "Harga jual otomatis = HPP ÷ (1 − fee − margin)"}
                         </span>
                       </div>
                     </div>

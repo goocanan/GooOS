@@ -43,6 +43,8 @@ export interface ProductSubOption {
   taxRate?: number | string | null;
   marginMode?: string | null;
   marginPercent?: number | null;
+  /** Target net margin (%) used to auto-derive manualPrice: price = HPP / (1 - fee - margin) */
+  targetNetMargin?: number | string | null;
   pricingMode?: string | null;
   electricityCostPerKwh?: number | string | null;
   printerPowerWatt?: number | string | null;
