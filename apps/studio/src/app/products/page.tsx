@@ -7,7 +7,6 @@ import { GooNavbar } from "@/components/GooNavbar";
 import { useDemoMode } from "@/hooks/use-demo-mode";
 import { DemoReadOnlyModal } from "@/components/DemoNoticeBanner";
 import { formatIDR } from "@/lib/flow/pricing";
-import { groupFilamentStock } from "@/lib/flow/filament-versions";
 import {
   Plus,
   Trash2,
@@ -232,38 +231,15 @@ export default function ProductCatalogPage() {
   const [materials, setMaterials] = useState<Material[]>([]);
   const [assets, setAssets] = useState<FlowAssetItem[]>([]);
 
-  // Opsi spul unik per versi (Nama item + Toko + Harga asli per spul).
-  // Semua spul dalam satu versi memakai id kanonik (spul tertua) agar dropdown tidak duplikat,
-  // sementara id lama tetap dipetakan ke id kanonik lewat materialOptionIdBySpoolId.
+  // Opsi spul per baris stok (satu spul = satu opsi, tanpa versi)
   const { materialOptions, materialOptionIdBySpoolId } = useMemo(() => {
-    const grouped = groupFilamentStock(materials as any);
-    const byId = new Map(materials.map((m) => [m.id, m]));
-    const options: Array<{
-      id: string;
-      label: string;
-      pricePerGram: number;
-    }> = [];
+    const options = materials.map((mat) => ({
+      id: mat.id,
+      label: `${mat.brand} ${mat.materialType} • ${mat.color} (@ Rp ${Math.round(mat.pricePerGram || 150)}/g)`,
+      pricePerGram: Number(mat.pricePerGram) || 150,
+    }));
     const idMap = new Map<string, string>();
-    for (const stockItem of grouped) {
-      for (const version of stockItem.versions) {
-        const canonicalId = version.spools[0]?.id;
-        const mat = canonicalId ? byId.get(canonicalId) : undefined;
-        if (!canonicalId || !mat) continue;
-        for (const spool of version.spools) idMap.set(spool.id, canonicalId);
-        const versionTag =
-          version.versionCount > 1 || version.storeName
-            ? ` — Versi ${version.versionIndex}/${version.versionCount}${
-                version.storeName ? ` · ${version.storeName}` : ""
-              }`
-            : "";
-        const ppg = Number(mat.pricePerGram) || 150;
-        options.push({
-          id: canonicalId,
-          label: `${mat.brand} ${mat.materialType} • ${mat.color} — Rp ${version.unitPrice.toLocaleString()}/spul (@ Rp ${Math.round(ppg)}/g)${versionTag}`,
-          pricePerGram: ppg,
-        });
-      }
-    }
+    for (const mat of materials) idMap.set(mat.id, mat.id);
     return { materialOptions: options, materialOptionIdBySpoolId: idMap };
   }, [materials]);
   const [loading, setLoading] = useState(true);

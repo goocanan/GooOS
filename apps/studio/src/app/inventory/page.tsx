@@ -14,11 +14,6 @@ import {
   COMMON_FILAMENT_COLORS,
 } from "@/lib/filament-sku";
 import {
-  filamentVersionKey,
-  getSpoolUnitPrice,
-  groupFilamentStock,
-} from "@/lib/flow/filament-versions";
-import {
   buildAssetVersionInfoMap,
   formatAssetVersionTag,
 } from "@/lib/flow/asset-versions";
@@ -638,12 +633,8 @@ export default function InventoryPage() {
     });
   }, [items, search, selectedMaterial, selectedBrand, stockStatus]);
 
-  // Grouping per Nama Item + Versi (Toko & Harga Asli) dengan SKU berurutan per nama
+  // Grouping by Brand + MaterialType + Color with sequential SKU
   const groupedFilaments = useMemo(() => {
-    type SequencedSpool = InventoryItem & {
-      sequenceNum: number;
-      generatedSku: string;
-    };
     const groupsMap = new Map<
       string,
       {
@@ -653,11 +644,7 @@ export default function InventoryPage() {
         color: string;
         colorHex: string | null;
         skuPrefix: string;
-        storeName: string | null;
-        unitPrice: number;
-        versionIndex: number;
-        versionCount: number;
-        spools: SequencedSpool[];
+        spools: (InventoryItem & { sequenceNum: number; generatedSku: string })[];
       }
     >();
 
@@ -667,67 +654,28 @@ export default function InventoryPage() {
       return dateA - dateB;
     });
 
-    // Metadata versi dari helper bersama (nama item + toko + harga asli per spul)
-    const versionMeta = new Map<
-      string,
-      {
-        storeName: string | null;
-        unitPrice: number;
-        versionIndex: number;
-        versionCount: number;
-      }
-    >();
-    for (const stockItem of groupFilamentStock(items)) {
-      for (const version of stockItem.versions) {
-        versionMeta.set(version.key, {
-          storeName: version.storeName,
-          unitPrice: version.unitPrice,
-          versionIndex: version.versionIndex,
-          versionCount: version.versionCount,
-        });
-      }
-    }
-
-    // Nomor urut spul per Nama Item (Brand + Material + Warna) lintas versi
-    const nameSeq = new Map<string, number>();
-
     sortedItems.forEach((item) => {
-      const nameKey = getFilamentGroupKey(item.brand, item.materialType, item.color);
-      const sequenceNum = (nameSeq.get(nameKey) || 0) + 1;
-      nameSeq.set(nameKey, sequenceNum);
-      const generatedSku =
-        item.sku && /-[0-9]{3}$/.test(item.sku)
-          ? item.sku
-          : generateSpoolSku(item.brand, item.materialType, item.color, sequenceNum);
-
-      const versionKey = filamentVersionKey({
-        brand: item.brand,
-        materialType: item.materialType,
-        color: item.color,
-        storeName: item.storeName || null,
-        pricePerGram: item.pricePerGram,
-        initialWeight: item.initialWeight,
-      });
-
-      if (!groupsMap.has(versionKey)) {
+      const key = getFilamentGroupKey(item.brand, item.materialType, item.color);
+      if (!groupsMap.has(key)) {
         const skuPrefix = `${(item.brand || "GEN").toUpperCase().replace(/[^A-Z0-9]/g, "").substring(0, 5)}-${(item.materialType || "PLA").toUpperCase().replace(/\+/g, "P").replace(/[^A-Z0-9]/g, "").substring(0, 4)}-${(item.color || "BLK").toUpperCase().replace(/[^A-Z0-9]/g, "").substring(0, 3)}`;
-        const meta = versionMeta.get(versionKey);
-        groupsMap.set(versionKey, {
-          key: versionKey,
+        groupsMap.set(key, {
+          key,
           brand: item.brand,
           materialType: item.materialType,
           color: item.color,
           colorHex: item.colorHex,
           skuPrefix,
-          storeName: meta?.storeName ?? ((item.storeName || "").trim() || null),
-          unitPrice: meta?.unitPrice ?? getSpoolUnitPrice(item),
-          versionIndex: meta?.versionIndex ?? 1,
-          versionCount: meta?.versionCount ?? 1,
           spools: [],
         });
       }
 
-      groupsMap.get(versionKey)!.spools.push({
+      const group = groupsMap.get(key)!;
+      const sequenceNum = group.spools.length + 1;
+      const generatedSku = item.sku && /-[0-9]{3}$/.test(item.sku)
+        ? item.sku
+        : generateSpoolSku(item.brand, item.materialType, item.color, sequenceNum);
+
+      group.spools.push({
         ...item,
         sequenceNum,
         generatedSku,
@@ -741,11 +689,7 @@ export default function InventoryPage() {
       color: string;
       colorHex: string | null;
       skuPrefix: string;
-      storeName: string | null;
-      unitPrice: number;
-      versionIndex: number;
-      versionCount: number;
-      spools: SequencedSpool[];
+      spools: (InventoryItem & { sequenceNum: number; generatedSku: string })[];
       totalSpools: number;
       totalCurrentWeight: number;
       totalInitialWeight: number;
@@ -756,15 +700,13 @@ export default function InventoryPage() {
     }> = [];
 
     groupsMap.forEach((group) => {
-      const q = search.toLowerCase();
       const matchSearch =
         search === "" ||
-        group.brand.toLowerCase().includes(q) ||
-        group.color.toLowerCase().includes(q) ||
-        group.materialType.toLowerCase().includes(q) ||
-        group.skuPrefix.toLowerCase().includes(q) ||
-        (group.storeName || "").toLowerCase().includes(q) ||
-        group.spools.some((s) => s.generatedSku.toLowerCase().includes(q));
+        group.brand.toLowerCase().includes(search.toLowerCase()) ||
+        group.color.toLowerCase().includes(search.toLowerCase()) ||
+        group.materialType.toLowerCase().includes(search.toLowerCase()) ||
+        group.skuPrefix.toLowerCase().includes(search.toLowerCase()) ||
+        group.spools.some((s) => s.generatedSku.toLowerCase().includes(search.toLowerCase()));
 
       const matchMaterial =
         selectedMaterial === "all" || group.materialType === selectedMaterial;
@@ -804,15 +746,6 @@ export default function InventoryPage() {
         hasLow,
         isAllEmpty,
       });
-    });
-
-    result.sort((a, b) => {
-      const nameCmp = `${a.brand} ${a.materialType} ${a.color}`.localeCompare(
-        `${b.brand} ${b.materialType} ${b.color}`
-      );
-      if (nameCmp !== 0) return nameCmp;
-      if (a.unitPrice !== b.unitPrice) return a.unitPrice - b.unitPrice;
-      return (a.storeName || "").localeCompare(b.storeName || "");
     });
 
     return result;
@@ -2021,17 +1954,6 @@ export default function InventoryPage() {
                                 >
                                   SKU: {group.skuPrefix}-XXX
                                 </span>
-                                {group.versionCount > 1 && (
-                                  <span
-                                    className={`text-[11px] font-mono px-2 py-0.5 rounded-md font-bold ${
-                                      isLight
-                                        ? "text-amber-950 bg-amber-300/80 border border-amber-500/40"
-                                        : "text-amber-200 bg-amber-500/25 border border-amber-400/40 backdrop-blur-sm"
-                                    }`}
-                                  >
-                                    Versi {group.versionIndex}/{group.versionCount}
-                                  </span>
-                                )}
                               </div>
                               <p
                                 className={`text-xs mt-1 flex items-center gap-2 flex-wrap font-medium ${
@@ -2059,22 +1981,8 @@ export default function InventoryPage() {
                                     {group.totalCurrentWeight.toLocaleString()}g
                                   </strong>{" "}
                                   <span className="opacity-75">/ {group.totalInitialWeight.toLocaleString()}g</span>
-                                  </span>
-                                  <span className="opacity-60">•</span>
-                                  <span>
-                                  Toko:{" "}
-                                  <strong className={isLight ? "text-slate-950" : "text-white"}>
-                                  {group.storeName || "Tanpa Toko"}
-                                  </strong>
-                                  </span>
-                                  <span className="opacity-60">•</span>
-                                  <span>
-                                  Harga Asli:{" "}
-                                  <strong className={`font-mono ${isLight ? "text-slate-950" : "text-white"}`}>
-                                  Rp {group.unitPrice.toLocaleString()}/spul
-                                  </strong>
-                                  </span>
-                                  </p>
+                                </span>
+                              </p>
                             </div>
                           </div>
 
