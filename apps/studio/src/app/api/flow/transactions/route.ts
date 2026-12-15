@@ -12,7 +12,15 @@ import {
   type TransactionInvoiceItemInput,
 } from "@/lib/flow/invoice-transactions";
 import { generateSpoolSku, getFilamentGroupKey } from "@/lib/filament-sku";
-import { ensureFlowInventoryExtraColumns } from "@/lib/flow/ensure-inventory-columns";
+import { ensureFlowInventoryExtraColumns, ensureFlowAssetsExtraColumns } from "@/lib/flow/ensure-inventory-columns";
+import {
+  assetStockNameKey,
+  assetVersionKey,
+  getAssetTxCategory,
+  isAssetStockTxCategory,
+  normalizeStockTxCategory,
+  type AssetStockRow,
+} from "@/lib/flow/asset-versions";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +54,7 @@ function buildAssetInsertForCategory(params: {
   condition?: string | null;
   size?: string | null;
   productLink?: string | null;
+  storeName?: string | null;
 }) {
   const cat = (params.category || "").toLowerCase();
   const base = {
@@ -58,6 +67,7 @@ function buildAssetInsertForCategory(params: {
     price: params.unitPrice, // Harga di stok tetap memakai harga asli tiap item
     purchaseDate: params.dateVal,
     productLink: params.productLink || null,
+    storeName: (params.storeName || "").trim() || null,
     transactionId: params.txId,
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -310,6 +320,7 @@ export async function POST(req: NextRequest) {
       const singleItem = breakdown.items.length === 1 ? breakdown.items[0] : null;
 
       await ensureFlowInventoryExtraColumns();
+      await ensureFlowAssetsExtraColumns();
 
       const created = await db.transaction(async (tx) => {
         const [insertedTx] = await tx
@@ -353,7 +364,20 @@ export async function POST(req: NextRequest) {
           const hasFilament = syncedItems.some(
             (it) => it.category === "filament" && it.brand && it.color
           );
+          const hasAssetStockItems = syncedItems.some(
+            (it) =>
+              (it.category || "").toLowerCase() !== "filament" &&
+              isAssetStockTxCategory(it.category)
+          );
           const groupSeqMap = new Map<string, number>();
+          let workspaceAssets: AssetStockRow[] = [];
+
+          if (hasAssetStockItems) {
+            workspaceAssets = (await tx
+              .select()
+              .from(schema.flowAssets)
+              .where(eq(schema.flowAssets.workspaceId, workspaceId))) as unknown as AssetStockRow[];
+          }
 
           if (hasFilament) {
             const existingSpools = await tx
@@ -437,28 +461,76 @@ export async function POST(req: NextRequest) {
                 inventoryId: createdInvIds[0] || null,
               };
             } else {
-              const assetPayload = buildAssetInsertForCategory({
-                workspaceId,
-                userId,
-                txId: newTxId,
-                dateVal,
-                category: itemCat,
-                description: item.description,
-                quantity: item.quantity,
-                unitPrice: item.unitPrice,
-                partCategory: item.partCategory,
-                printerId: item.printerId,
-                condition: item.condition,
-                size: item.size,
-                productLink: item.productLink,
-              });
+              const itemCatNorm = normalizeStockTxCategory(itemCat);
+              const storeName = (body.storeName || "").trim() || null;
 
-              if (assetPayload) {
-                await tx.insert(schema.flowAssets).values(assetPayload);
+              // Nama item sama + toko sama + harga asli sama → qty stok bertambah.
+              // Nama sama tapi toko / harga asli beda → simpan sebagai versi baru.
+              const existingAsset = isAssetStockTxCategory(itemCat)
+                ? workspaceAssets.find(
+                    (a) =>
+                      getAssetTxCategory(a) === itemCatNorm &&
+                      assetStockNameKey(a.name, a.size) ===
+                        assetStockNameKey(item.description, item.size) &&
+                      assetVersionKey({
+                        name: a.name,
+                        size: a.size,
+                        storeName: a.storeName,
+                        unitPrice: a.price,
+                      }) ===
+                        assetVersionKey({
+                          name: item.description,
+                          size: item.size,
+                          storeName,
+                          unitPrice: item.unitPrice,
+                        })
+                  )
+                : undefined;
+
+              if (existingAsset) {
+                const nextQty = (Number(existingAsset.quantity) || 0) + item.quantity;
+                const nextInit =
+                  (Number(existingAsset.initialQuantity) || 0) + item.quantity;
+                await tx
+                  .update(schema.flowAssets)
+                  .set({
+                    quantity: nextQty,
+                    initialQuantity: nextInit,
+                    updatedAt: new Date(),
+                  })
+                  .where(eq(schema.flowAssets.id, existingAsset.id));
+                existingAsset.quantity = nextQty;
+                existingAsset.initialQuantity = nextInit;
                 syncedItems[i] = {
                   ...item,
-                  assetId: assetPayload.id,
+                  assetId: existingAsset.id,
                 };
+              } else {
+                const assetPayload = buildAssetInsertForCategory({
+                  workspaceId,
+                  userId,
+                  txId: newTxId,
+                  dateVal,
+                  category: itemCat,
+                  description: item.description,
+                  quantity: item.quantity,
+                  unitPrice: item.unitPrice,
+                  partCategory: item.partCategory,
+                  printerId: item.printerId,
+                  condition: item.condition,
+                  size: item.size,
+                  productLink: item.productLink,
+                  storeName,
+                });
+
+                if (assetPayload) {
+                  await tx.insert(schema.flowAssets).values(assetPayload);
+                  workspaceAssets.push(assetPayload as unknown as AssetStockRow);
+                  syncedItems[i] = {
+                    ...item,
+                    assetId: assetPayload.id,
+                  };
+                }
               }
             }
           }
@@ -538,6 +610,7 @@ export async function POST(req: NextRequest) {
 
     // Auto-sync into flowAssets based on category (3D Printer Part, Component Part, Tool, Packaging)
     if (txType === "expense") {
+      await ensureFlowAssetsExtraColumns();
       const unitPrice = numQty > 0 ? (numOrig || numAmount) / numQty : numOrig || numAmount;
       const assetPayload = buildAssetInsertForCategory({
         workspaceId,
@@ -553,6 +626,7 @@ export async function POST(req: NextRequest) {
         condition: body.condition,
         size: body.size,
         productLink: body.productLink,
+        storeName: body.storeName,
       });
       if (assetPayload) {
         await db.insert(schema.flowAssets).values(assetPayload);

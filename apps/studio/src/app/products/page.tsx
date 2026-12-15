@@ -74,6 +74,10 @@ import {
   compute3DPartFilamentSummary,
 } from "@/lib/flow/order-parts";
 import {
+  buildAssetVersionInfoMap,
+  formatAssetVersionShort,
+} from "@/lib/flow/asset-versions";
+import {
   type ProductSubOption,
   type SubOptionFilamentOverride,
   resolveEffectiveOption,
@@ -562,6 +566,10 @@ export default function ProductCatalogPage() {
   }
 
   const partStockAssets = useMemo(() => assets.filter(isPartStockAsset), [assets]);
+  const assetVersionInfoMap = useMemo(
+    () => buildAssetVersionInfoMap(assets),
+    [assets]
+  );
 
   useEffect(() => {
     loadData();
@@ -5358,6 +5366,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                         {a.name}
                                         {a.size ? ` (${a.size})` : ""} — Stok: {a.quantity ?? 0} pcs (@ Rp{" "}
                                         {Math.round(a.price || 0).toLocaleString("id-ID")})
+                                        {formatAssetVersionShort(assetVersionInfoMap.get(a.id))}
                                       </option>
                                     ))}
                                   </select>
@@ -6095,6 +6104,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                           <option key={a.id} value={a.id}>
                                             {a.name} {a.size ? `(${a.size})` : ""} — Stok: {a.quantity ?? 0} pcs (@ Rp{" "}
                                             {Math.round(a.price || 0).toLocaleString("id-ID")})
+                                            {formatAssetVersionShort(assetVersionInfoMap.get(a.id))}
                                           </option>
                                         ))}
                                       </optgroup>
@@ -6105,6 +6115,7 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                           <option key={a.id} value={a.id}>
                                             {a.name} {a.size ? `(${a.size})` : ""} — Stok: {a.quantity ?? 0} pcs (@ Rp{" "}
                                             {Math.round(a.price || 0).toLocaleString("id-ID")})
+                                            {formatAssetVersionShort(assetVersionInfoMap.get(a.id))}
                                           </option>
                                         ))}
                                       </optgroup>

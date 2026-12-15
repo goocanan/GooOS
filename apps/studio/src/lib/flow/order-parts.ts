@@ -65,6 +65,11 @@ export interface FlowAssetItem {
   size?: string | null;
   type?: string | null;
   notes?: string | null;
+  storeName?: string | null;
+  printerId?: string | null;
+  transactionId?: string | null;
+  purchaseDate?: string | Date | null;
+  createdAt?: string | Date | null;
 }
 
 export interface StockReadinessIssue {

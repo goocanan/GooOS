@@ -80,6 +80,10 @@ import {
   compute3DPartFilamentSummary,
 } from "@/lib/flow/order-parts";
 import {
+  buildAssetVersionInfoMap,
+  formatAssetVersionShort,
+} from "@/lib/flow/asset-versions";
+import {
   resolveEffectiveOption,
   flattenProductVariantLeaves,
 } from "@/lib/flow/product-variants";
@@ -553,6 +557,10 @@ export default function OrdersPage() {
   } | null>(null);
 
   const partStockAssets = useMemo(() => assets.filter(isPartStockAsset), [assets]);
+  const assetVersionInfoMap = useMemo(
+    () => buildAssetVersionInfoMap(assets),
+    [assets]
+  );
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -1926,7 +1934,10 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                         <option value="">-- Input Manual / Belum Dipilih --</option>
                         {partStockAssets.map((a) => (
                           <option key={a.id} value={a.id}>
-                            {a.name} ({a.partCategory || "Part"}) — Stok: {a.quantity ?? 0} pcs
+                            {a.name}
+                            {a.size ? ` (${a.size})` : ""} ({a.partCategory || "Part"}) — Stok:{" "}
+                            {a.quantity ?? 0} pcs
+                            {formatAssetVersionShort(assetVersionInfoMap.get(a.id))}
                           </option>
                         ))}
                       </select>
@@ -2121,6 +2132,7 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                           {matched.map((a) => (
                             <option key={a.id} value={a.id}>
                               {a.name} {a.size ? `(${a.size})` : ""} — Stok: {a.quantity ?? 0}
+                              {formatAssetVersionShort(assetVersionInfoMap.get(a.id))}
                             </option>
                           ))}
                         </optgroup>
@@ -2130,6 +2142,7 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                           {others.map((a) => (
                             <option key={a.id} value={a.id}>
                               {a.name} {a.size ? `(${a.size})` : ""} — Stok: {a.quantity ?? 0}
+                              {formatAssetVersionShort(assetVersionInfoMap.get(a.id))}
                             </option>
                           ))}
                         </optgroup>

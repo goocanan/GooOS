@@ -337,6 +337,7 @@ export const flowAssets = pgTable(
     type: varchar("type", { length: 100 }),
     size: varchar("size", { length: 100 }),
     transactionId: text("transaction_id"),
+    storeName: text("store_name"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },

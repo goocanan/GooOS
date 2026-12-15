@@ -19,6 +19,10 @@ import {
   groupFilamentStock,
 } from "@/lib/flow/filament-versions";
 import {
+  buildAssetVersionInfoMap,
+  formatAssetVersionTag,
+} from "@/lib/flow/asset-versions";
+import {
   PACKAGING_CATEGORIES,
   PART_ASSET_CATEGORY_OPTIONS,
   getSubCategoriesForPartOrAsset,
@@ -224,6 +228,7 @@ interface AssetItem {
   productLink: string | null;
   size: string | null;
   purchaseDate?: string | null;
+  storeName?: string | null;
 }
 
 export default function InventoryPage() {
@@ -547,12 +552,14 @@ export default function InventoryPage() {
     purchaseDate: new Date().toISOString().split("T")[0],
     notes: "",
     productLink: "",
+    storeName: "",
   });
   const [syncPackagingTx, setSyncPackagingTx] = useState(true);
   const [updatingAssetCatId, setUpdatingAssetCatId] = useState<string | null>(null);
   const [editingAsset, setEditingAsset] = useState<AssetItem | null>(null);
   const [editAssetQty, setEditAssetQty] = useState<string>("");
   const [editAssetPrice, setEditAssetPrice] = useState<string>("");
+  const [editAssetStore, setEditAssetStore] = useState<string>("");
 
   const triggerSuccess = (msg: string) => {
     setSuccessMsg(msg);
@@ -879,6 +886,12 @@ export default function InventoryPage() {
     });
   }, [partOnlyAssets, search, partTypeFilter]);
 
+  // Versi item stok non-filament (nama sama, toko / harga asli beda)
+  const assetVersionInfoMap = useMemo(
+    () => buildAssetVersionInfoMap(assets),
+    [assets]
+  );
+
   // Overall Filament Valuation & Weight Analytics
   const filamentStats = useMemo(() => {
     let totalInitialWeightG = 0;
@@ -1010,6 +1023,7 @@ export default function InventoryPage() {
         purchaseDate: packagingForm.purchaseDate,
         notes: packagingForm.notes || null,
         productLink: packagingForm.productLink || null,
+        storeName: packagingForm.storeName || null,
         syncTransaction: syncPackagingTx,
       };
 
@@ -1039,15 +1053,24 @@ export default function InventoryPage() {
     try {
       const nextQty = Math.max(0, parseInt(editAssetQty, 10) || 0);
       const nextPrice = Math.max(0, parseFloat(editAssetPrice) || 0);
+      const nextStore = editAssetStore.trim();
       const res = await fetch(`/api/flow/assets/${editingAsset.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quantity: nextQty, price: nextPrice }),
+        body: JSON.stringify({
+          quantity: nextQty,
+          price: nextPrice,
+          storeName: nextStore || null,
+        }),
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.error || "Gagal update stok");
       setAssets((prev) =>
-        prev.map((a) => (a.id === editingAsset.id ? { ...a, quantity: nextQty, price: nextPrice } : a))
+        prev.map((a) =>
+          a.id === editingAsset.id
+            ? { ...a, quantity: nextQty, price: nextPrice, storeName: nextStore || null }
+            : a
+        )
       );
       triggerSuccess(`Stok "${editingAsset.name}" diperbarui menjadi ${nextQty} unit!`);
       setEditingAsset(null);
@@ -2559,6 +2582,22 @@ export default function InventoryPage() {
                             <td className="py-3 px-4">
                               <div className="font-bold text-white">{asset.name}</div>
                               <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                                {(() => {
+                                  const info = assetVersionInfoMap.get(asset.id);
+                                  if (!info) return null;
+                                  return (
+                                    <span
+                                      className={`text-[10px] px-1.5 py-0.5 rounded-md border font-mono ${
+                                        info.versionCount > 1
+                                          ? "bg-amber-500/10 text-amber-300 border-amber-500/30"
+                                          : "bg-slate-800/60 text-slate-400 border-slate-700"
+                                      }`}
+                                      title={`Versi ${info.versionIndex} dari ${info.versionCount} · Stok versi ini: ${info.totalQty} unit`}
+                                    >
+                                      {formatAssetVersionTag(info)}
+                                    </span>
+                                  );
+                                })()}
                                 {linkedPrinter && (
                                   <span className="text-[10px] text-violet-300">
                                     🖨️ {linkedPrinter.name}
@@ -2658,6 +2697,7 @@ export default function InventoryPage() {
                                     setEditingAsset(asset);
                                     setEditAssetQty(String(asset.quantity ?? 0));
                                     setEditAssetPrice(String(asset.price ?? 0));
+                                    setEditAssetStore(asset.storeName || "");
                                   }}
                                   className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition-colors"
                                 >
@@ -3225,6 +3265,24 @@ export default function InventoryPage() {
 
               <div>
                 <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                  Nama Toko / Supplier{" "}
+                  <span className="text-slate-500 font-medium normal-case">
+                    (pembeda versi item dengan nama sama)
+                  </span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Contoh: Tokopedia - Goocanan Store / Shopee - XYZ"
+                  value={packagingForm.storeName}
+                  onChange={(e) =>
+                    setPackagingForm((prev) => ({ ...prev, storeName: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
                   Catatan / Link Produk
                 </label>
                 <input
@@ -3329,6 +3387,18 @@ export default function InventoryPage() {
                   value={editAssetPrice}
                   onChange={(e) => setEditAssetPrice(e.target.value)}
                   className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white font-mono focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                  Nama Toko / Supplier (pembeda versi item)
+                </label>
+                <input
+                  type="text"
+                  value={editAssetStore}
+                  onChange={(e) => setEditAssetStore(e.target.value)}
+                  placeholder="cth: Toko A / Shopee Official"
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-emerald-500"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">

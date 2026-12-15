@@ -368,12 +368,24 @@ export default function TransactionsLedgerPage() {
     createdAt?: string | null;
   }>>([]);
 
+  // Stok non-filament (part, kemasan, tools) untuk pilih nama item + versi di editor invoice
+  const [assetStock, setAssetStock] = useState<
+    import("@/lib/flow/asset-versions").AssetStockRow[]
+  >([]);
+
   const loadInventory = async () => {
     try {
       const res = await fetch("/api/flow/inventory");
       const json = await res.json();
       if (json.success && json.data) {
         setInventorySpools(json.data);
+      }
+    } catch (e) {}
+    try {
+      const res = await fetch("/api/flow/assets");
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        setAssetStock(json.data);
       }
     } catch (e) {}
   };
@@ -2467,6 +2479,7 @@ export default function TransactionsLedgerPage() {
                     printersList={printersList}
                     existingFilamentGroups={existingFilamentGroups}
                     inventorySpools={inventorySpools}
+                    assetStock={assetStock}
                     storeName={invoiceMeta.storeName}
                     allAvailableBrands={allAvailableBrands}
                     allColors={allColors}

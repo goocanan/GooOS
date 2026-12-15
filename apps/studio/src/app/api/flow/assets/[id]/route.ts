@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { blockIfDemo } from "@/lib/demo-guard";
 import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { mapAssetCategoryToTxCategory } from "@/lib/flow/order-parts";
+import { ensureFlowAssetsExtraColumns } from "@/lib/flow/ensure-inventory-columns";
 import { deriveInvoiceCategory } from "@/lib/flow/invoice-transactions";
 
 export const dynamic = "force-dynamic";
@@ -60,6 +61,8 @@ export async function PATCH(
     const { id } = await params;
     const body = await req.json();
 
+    await ensureFlowAssetsExtraColumns();
+
     const updateData: Record<string, any> = {
       updatedAt: new Date(),
     };
@@ -75,6 +78,9 @@ export async function PATCH(
     if (body.notes !== undefined) updateData.notes = body.notes;
     if (body.productLink !== undefined) updateData.productLink = body.productLink;
     if (body.size !== undefined) updateData.size = body.size;
+    if (body.storeName !== undefined) {
+      updateData.storeName = (body.storeName || "").trim() || null;
+    }
 
     const updated = await db.transaction(async (tx) => {
       const [row] = await tx

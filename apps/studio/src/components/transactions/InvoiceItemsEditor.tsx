@@ -7,6 +7,7 @@ import {
   Layers,
   Cpu,
   Box,
+  Boxes,
   Package,
   Printer,
   Truck,
@@ -34,6 +35,17 @@ import {
   type FilamentStockVersion,
   type FilamentStockItem,
 } from "@/lib/flow/filament-versions";
+import {
+  ASSET_STOCK_CATEGORY_LABELS,
+  assetStockNameKey,
+  assetVersionKey,
+  groupAssetStockByCategory,
+  isAssetStockTxCategory,
+  normalizeStockTxCategory,
+  type AssetStockItem,
+  type AssetStockRow,
+  type AssetStockVersion,
+} from "@/lib/flow/asset-versions";
 
 export interface InvoiceItemDraft extends TransactionInvoiceItemInput {
   unitPriceInput: string;
@@ -111,6 +123,8 @@ interface InvoiceItemsEditorProps {
   printersList: Array<{ id: string; name: string; model: string }>;
   existingFilamentGroups: ExistingFilamentGroup[];
   inventorySpools?: FilamentStockSpool[];
+  /** Stok non-filament (part, kemasan, tools) untuk pilih nama item + versi. */
+  assetStock?: AssetStockRow[];
   storeName?: string;
   allAvailableBrands: string[];
   allColors: Array<{ name: string; hex: string }>;
@@ -129,6 +143,7 @@ export function InvoiceItemsEditor({
   printersList,
   existingFilamentGroups,
   inventorySpools = [],
+  assetStock = [],
   storeName = "",
   allAvailableBrands,
   allColors,
@@ -137,6 +152,10 @@ export function InvoiceItemsEditor({
   const stockItems = useMemo(
     () => groupFilamentStock(inventorySpools),
     [inventorySpools]
+  );
+  const assetStockByCategory = useMemo(
+    () => groupAssetStockByCategory(assetStock),
+    [assetStock]
   );
   const normalizedInputs: TransactionInvoiceItemInput[] = useMemo(
     () =>
@@ -203,6 +222,20 @@ export function InvoiceItemsEditor({
       unitPriceInput: String(version.unitPrice),
       description: stockItem.name,
       stockNameKey: stockItem.nameKey,
+      stockVersionKey: version.key,
+    });
+  };
+
+  const applyAssetVersion = (
+    idx: number,
+    assetItem: AssetStockItem,
+    version: AssetStockVersion
+  ) => {
+    updateItem(idx, {
+      description: assetItem.name,
+      size: assetItem.size || "",
+      unitPriceInput: String(version.unitPrice),
+      stockNameKey: assetItem.nameKey,
       stockVersionKey: version.key,
     });
   };
@@ -320,6 +353,42 @@ export function InvoiceItemsEditor({
             : "";
           const matchedVersion = stockItem
             ? stockItem.versions.find((v) => v.key === currentVersionKey) || null
+            : null;
+          const assetCat =
+            !isFilament &&
+            !isPrinter &&
+            isAssetStockTxCategory(item.category)
+              ? normalizeStockTxCategory(item.category)
+              : "";
+          const assetItems = assetCat
+            ? assetStockByCategory.get(assetCat) || []
+            : [];
+          const assetItem = assetCat
+            ? assetItems.find((a) => a.nameKey === item.stockNameKey) ||
+              assetItems.find(
+                (a) =>
+                  a.nameKey ===
+                  assetStockNameKey(item.description, item.size)
+              ) ||
+              assetItems.find(
+                (a) =>
+                  a.name.trim().toLowerCase() ===
+                  (item.description || "").trim().toLowerCase()
+              ) ||
+              null
+            : null;
+          const currentAssetVersionKey = assetCat
+            ? assetVersionKey({
+                name: item.description,
+                size: item.size,
+                storeName: storeName || "",
+                unitPrice: currentUnitPrice,
+              })
+            : "";
+          const matchedAssetVersion = assetItem
+            ? assetItem.versions.find(
+                (v) => v.key === currentAssetVersionKey
+              ) || null
             : null;
           const itemQty = Math.max(1, parseInt(item.quantityInput, 10) || 1);
 
@@ -456,6 +525,135 @@ export function InvoiceItemsEditor({
                   />
                 </div>
               </div>
+
+              {/* Stok Non-Filament: Pilih Nama Item + Versi (Toko / Harga Asli) */}
+              {assetCat && (
+                <div className="p-3 rounded-xl bg-slate-900/70 border border-sky-500/30 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-sky-400 flex items-center gap-1.5">
+                      <Boxes className="w-3.5 h-3.5" />
+                      Stok {ASSET_STOCK_CATEGORY_LABELS[assetCat] || assetCat} (
+                      {assetItems.length} nama item → qty stok bertambah)
+                    </span>
+                  </div>
+
+                  {assetItems.length > 0 ? (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[9px] text-slate-400 font-bold mb-1">
+                            Pilih Nama Item dari Stok (
+                            {ASSET_STOCK_CATEGORY_LABELS[assetCat] || assetCat})
+                          </label>
+                          <select
+                            value={assetItem?.nameKey || ""}
+                            onChange={(e) => {
+                              const nextNameKey = e.target.value;
+                              if (!nextNameKey) {
+                                updateItem(idx, {
+                                  stockNameKey: undefined,
+                                  stockVersionKey: undefined,
+                                });
+                                return;
+                              }
+                              const picked = assetItems.find(
+                                (a) => a.nameKey === nextNameKey
+                              );
+                              if (picked && picked.versions[0]) {
+                                applyAssetVersion(idx, picked, picked.versions[0]);
+                              }
+                            }}
+                            className="w-full px-2.5 py-1.5 text-[11px] rounded-lg bg-slate-950 border border-slate-800 text-white"
+                          >
+                            <option value="">
+                              -- Pilih Nama Item yang Sudah Ada di Stok --
+                            </option>
+                            {assetItems.map((a) => (
+                              <option key={a.nameKey} value={a.nameKey}>
+                                {a.displayName} — {a.totalQty} unit
+                                {a.versions.length > 1
+                                  ? ` • ${a.versions.length} versi`
+                                  : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {assetItem && (
+                          <div>
+                            <label className="block text-[9px] text-slate-400 font-bold mb-1">
+                              Versi Item (Toko &amp; Harga Asli Satuan)
+                            </label>
+                            <select
+                              value={matchedAssetVersion?.key || ""}
+                              onChange={(e) => {
+                                const nextKey = e.target.value;
+                                const picked = assetItem.versions.find(
+                                  (v) => v.key === nextKey
+                                );
+                                if (picked) applyAssetVersion(idx, assetItem, picked);
+                                else
+                                  updateItem(idx, { stockVersionKey: undefined });
+                              }}
+                              className="w-full px-2.5 py-1.5 text-[11px] rounded-lg bg-slate-950 border border-slate-800 text-white"
+                            >
+                              <option value="">
+                                — Versi Baru (toko / harga asli berbeda) —
+                              </option>
+                              {assetItem.versions.map((v) => (
+                                <option key={v.key} value={v.key}>
+                                  Versi {v.versionIndex}/{v.versionCount}:{" "}
+                                  {v.storeName || "Tanpa toko"} • Rp{" "}
+                                  {v.unitPrice.toLocaleString("id-ID")}/unit (
+                                  {v.totalQty} unit)
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+
+                      {matchedAssetVersion ? (
+                        <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-950/40 border border-emerald-700/40 text-[10px] text-emerald-300">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>
+                            Qty stok bertambah: {matchedAssetVersion.totalQty} unit
+                            →{" "}
+                            <strong>
+                              {matchedAssetVersion.totalQty + itemQty} unit
+                            </strong>{" "}
+                            (versi {matchedAssetVersion.versionIndex}/
+                            {matchedAssetVersion.versionCount}
+                            {matchedAssetVersion.storeName
+                              ? ` • ${matchedAssetVersion.storeName}`
+                              : ""}{" "}
+                            • Rp{" "}
+                            {matchedAssetVersion.unitPrice.toLocaleString("id-ID")}
+                            /unit). Toko transaksi:{" "}
+                            {storeName.trim() || "belum diisi"}.
+                          </span>
+                        </div>
+                      ) : assetItem ? (
+                        <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-950/40 border border-amber-700/40 text-[10px] text-amber-300">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>
+                            Nama &quot;{assetItem.displayName}&quot; sudah ada (
+                            {assetItem.totalQty} unit, {assetItem.versions.length}{" "}
+                            versi), tapi toko / harga asli berbeda → item baru
+                            disimpan sebagai <strong>versi lainnya</strong> (versi
+                            ke-{assetItem.versions.length + 1}).
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <p className="text-[10px] text-slate-400">
+                      Belum ada item stok pada kategori ini. Item baru akan otomatis
+                      masuk ke list stok setelah transaksi disimpan.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Specialized Filament Fields */}
               {isFilament && (

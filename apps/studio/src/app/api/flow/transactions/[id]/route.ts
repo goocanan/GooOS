@@ -6,6 +6,10 @@ import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { DEMO_TRANSACTIONS } from "@/lib/demo-data";
 import { mapTxCategoryToAssetCategory } from "@/lib/flow/order-parts";
 import {
+  ensureFlowAssetsExtraColumns,
+  ensureFlowInventoryExtraColumns,
+} from "@/lib/flow/ensure-inventory-columns";
+import {
   calculateInvoicePricingBreakdown,
   deriveInvoiceCategory,
   deriveInvoiceDescription,
@@ -134,7 +138,19 @@ export async function PATCH(
       );
     }
 
+    await ensureFlowInventoryExtraColumns();
+    await ensureFlowAssetsExtraColumns();
+
     const updated = await db.transaction(async (tx) => {
+      const [prevRow] = await tx
+        .select({ invoiceItems: schema.flowTransactions.invoiceItems })
+        .from(schema.flowTransactions)
+        .where(eq(schema.flowTransactions.id, id))
+        .limit(1);
+      const prevItems = Array.isArray(prevRow?.invoiceItems)
+        ? (prevRow!.invoiceItems as any[])
+        : [];
+
       const [row] = await tx
         .update(schema.flowTransactions)
         .set(updateData)
@@ -144,16 +160,37 @@ export async function PATCH(
       if (!row) return null;
 
       if (computedBreakdown) {
-        // Keep linked stock prices at ORIGINAL unitPrice when editing invoice items
+        // Keep linked stock prices at ORIGINAL unitPrice when editing invoice items.
+        // Qty stok bisa berisi akumulasi beberapa transaksi → update pakai delta qty item.
         for (const item of computedBreakdown.items) {
           if (item.assetId) {
             const nextAssetCat = mapTxCategoryToAssetCategory(item.category);
+            const prevItem = prevItems.find(
+              (p) =>
+                p &&
+                (p.assetId === item.assetId ||
+                  (p.id && item.id && p.id === item.id))
+            );
+            const [assetRow] = await tx
+              .select({ quantity: schema.flowAssets.quantity })
+              .from(schema.flowAssets)
+              .where(eq(schema.flowAssets.id, item.assetId))
+              .limit(1);
+            const currentQty = Number(assetRow?.quantity) || 0;
+            const prevQty = prevItem ? Number(prevItem.quantity) : null;
+            const nextQty =
+              prevQty !== null && Number.isFinite(prevQty)
+                ? Math.max(0, currentQty + (item.quantity - prevQty))
+                : currentQty + item.quantity;
             const assetPatch: Record<string, any> = {
               name: item.description,
               price: item.unitPrice,
-              quantity: item.quantity,
+              quantity: nextQty,
               updatedAt: new Date(),
             };
+            if (body.storeName !== undefined) {
+              assetPatch.storeName = (body.storeName || "").trim() || null;
+            }
             if (nextAssetCat) assetPatch.category = nextAssetCat;
             if (item.partCategory !== undefined) assetPatch.partCategory = item.partCategory;
             if (item.printerId !== undefined) assetPatch.printerId = item.printerId;

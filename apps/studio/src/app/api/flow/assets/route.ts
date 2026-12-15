@@ -14,6 +14,7 @@ import {
   isPackagingStockAsset,
   mapAssetCategoryToTxCategory,
 } from "@/lib/flow/order-parts";
+import { ensureFlowAssetsExtraColumns } from "@/lib/flow/ensure-inventory-columns";
 
 export const dynamic = "force-dynamic";
 
@@ -174,6 +175,8 @@ export async function POST(req: NextRequest) {
     const workspaceId = access.workspaceId || body.workspaceId || "ws_3817e3eb6c344c4da519";
     const userId = access.userId!;
 
+    await ensureFlowAssetsExtraColumns();
+
     const newId = body.id || crypto.randomUUID();
     const purchaseDate = body.purchaseDate ? new Date(body.purchaseDate) : new Date();
     const numPrice = Number(body.price) || 0;
@@ -207,6 +210,7 @@ export async function POST(req: NextRequest) {
         date: purchaseDate,
         productLink: body.productLink || null,
         size: body.size || null,
+        storeName: (body.storeName || "").trim() || null,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
@@ -232,6 +236,7 @@ export async function POST(req: NextRequest) {
         type: body.type || null,
         size: body.size || null,
         transactionId: txId,
+        storeName: (body.storeName || "").trim() || null,
         createdAt: new Date(),
         updatedAt: new Date(),
       })
