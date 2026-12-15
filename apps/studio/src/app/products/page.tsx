@@ -64,6 +64,7 @@ import {
   FlowAssetItem,
   OrderPackagingConfig,
   OrderPackagingSlot,
+  PackagingSlotKey,
   OrderSubPartItem,
   OrderFilamentSlot,
   PACKAGING_SLOTS,
@@ -2054,7 +2055,7 @@ export default function ProductCatalogPage() {
 
   // Update Packaging Slot (cardboard / bubblewrap / mailwrap) and auto-sync packagingCost
   const handleUpdatePackagingSlot = (
-    slotKey: keyof OrderPackagingConfig,
+    slotKey: PackagingSlotKey,
     patch: Partial<OrderPackagingSlot>
   ) => {
     updateActiveTargetOption((target) => {

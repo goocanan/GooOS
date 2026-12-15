@@ -71,7 +71,11 @@ import {
   type FlowAssetItem,
   type OrderStockReadinessResult,
   PACKAGING_SLOTS,
+  type PackagingSlotKey,
+  type OrderPackagingExtraItem,
   isPartStockAsset,
+  isPackagingStockAsset,
+  calculatePackagingCost,
   splitPackagingAssetsBySlot,
   normalizeOrderComponents,
   normalizeOrderPackaging,
@@ -1991,8 +1995,12 @@ _Terima kasih telah memesan di GOOCANAN!_`;
     setPkg: (next: OrderPackagingConfig) => void,
     onCostSync?: (packCost: number) => void
   ) => {
+    const syncCost = (next: OrderPackagingConfig) => {
+      setPkg(next);
+      if (onCostSync) onCostSync(calculatePackagingCost(next));
+    };
     const updateSlot = (
-      slotKey: keyof OrderPackagingConfig,
+      slotKey: PackagingSlotKey,
       patch: Partial<{ enabled: boolean; assetId: string | null; name: string | null; qty: number; unitCost: number | string | null }>
     ) => {
       const prevSlot = pkg[slotKey] || {
@@ -2002,20 +2010,35 @@ _Terima kasih telah memesan di GOOCANAN!_`;
         qty: 1,
         unitCost: 0,
       };
-      const next: OrderPackagingConfig = {
+      syncCost({
         ...pkg,
         [slotKey]: { ...prevSlot, ...patch },
-      };
-      setPkg(next);
-      if (onCostSync) {
-        const total = PACKAGING_SLOTS.reduce((sum, s) => {
-          const sl = next[s.key];
-          if (!sl?.enabled) return sum;
-          return sum + Math.max(0, Number(sl.unitCost || 0)) * Math.max(1, Number(sl.qty) || 1);
-        }, 0);
-        onCostSync(Math.round(total));
-      }
+      });
     };
+    const extrasList: OrderPackagingExtraItem[] = pkg.extras || [];
+    const updateExtra = (id: string, patch: Partial<OrderPackagingExtraItem>) => {
+      syncCost({
+        ...pkg,
+        extras: extrasList.map((ex) => (ex.id === id ? { ...ex, ...patch } : ex)),
+      });
+    };
+    const addExtra = () => {
+      const newId = `pkg-extra-${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+      syncCost({
+        ...pkg,
+        extras: [
+          ...extrasList,
+          { id: newId, name: "", assetId: null, qty: 1, unitCost: 0 },
+        ],
+      });
+    };
+    const removeExtra = (id: string) => {
+      syncCost({
+        ...pkg,
+        extras: extrasList.filter((ex) => ex.id !== id),
+      });
+    };
+    const packagingStockAssets = assets.filter(isPackagingStockAsset);
 
     return (
       <div className="space-y-2">
@@ -2144,6 +2167,143 @@ _Terima kasih telah memesan di GOOCANAN!_`;
             </div>
           );
         })}
+
+        {/* Kemasan Lainnya (bisa lebih dari 1 item) */}
+        <div className="p-3 rounded-xl border border-slate-700/70 bg-slate-900/40 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-white flex items-center gap-1.5">
+              <Package2 className="w-3.5 h-3.5 text-cyan-400" />
+              Kemasan Lainnya (bisa lebih dari 1 item)
+              {extrasList.length > 0 && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                  {extrasList.length} item
+                </span>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={addExtra}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-bold transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" /> Tambah Item Kemasan
+            </button>
+          </div>
+
+          {extrasList.length === 0 ? (
+            <p className="text-[10px] text-slate-500">
+              Belum ada kemasan lainnya. Klik &quot;Tambah Item Kemasan&quot; untuk menambah kategori kemasan lain (mis. lakban, label, bubble bag, dll).
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {extrasList.map((ex) => {
+                const selectedAsset = ex.assetId
+                  ? assets.find((a) => a.id === ex.assetId)
+                  : undefined;
+                const reqQty = Math.max(1, Number(ex.qty) || 1);
+                const isReady =
+                  !!selectedAsset && Number(selectedAsset.quantity || 0) >= reqQty;
+                return (
+                  <div
+                    key={ex.id}
+                    className={`p-2.5 rounded-lg border ${
+                      !selectedAsset
+                        ? "bg-slate-950/50 border-amber-500/30"
+                        : !isReady
+                        ? "bg-rose-950/20 border-rose-500/30"
+                        : "bg-emerald-950/20 border-emerald-500/30"
+                    }`}
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <div className="sm:col-span-3">
+                        <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
+                          Nama / Kategori Kemasan
+                        </label>
+                        <input
+                          type="text"
+                          value={ex.name}
+                          onChange={(e) => updateExtra(ex.id, { name: e.target.value })}
+                          placeholder="Lakban, Label, dll"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500"
+                        />
+                      </div>
+                      <div className="sm:col-span-6">
+                        <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
+                          Pilih Stok Kemasan
+                        </label>
+                        <select
+                          value={ex.assetId || ""}
+                          onChange={(e) => {
+                            const aid = e.target.value || null;
+                            const asset = assets.find((a) => a.id === aid);
+                            updateExtra(ex.id, {
+                              assetId: aid,
+                              unitCost: asset ? Number(asset.price) || 0 : Number(ex.unitCost || 0),
+                            });
+                          }}
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-rose-500"
+                        >
+                          <option value="">-- Input Manual / Belum Dipilih --</option>
+                          {packagingStockAssets.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name} {a.size ? `(${a.size})` : ""} — Stok: {a.quantity ?? 0}
+                              {formatAssetVersionShort(assetVersionInfoMap.get(a.id))}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
+                          Qty Pakai
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={ex.qty}
+                          onChange={(e) =>
+                            updateExtra(ex.id, {
+                              qty: Math.max(1, Number(e.target.value) || 1),
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500"
+                        />
+                      </div>
+                      <div className="sm:col-span-1 flex items-end justify-end">
+                        <button
+                          type="button"
+                          onClick={() => removeExtra(ex.id)}
+                          title="Hapus kemasan lainnya"
+                          className="p-1.5 rounded-lg bg-rose-500/15 text-rose-300 hover:bg-rose-500/30 border border-rose-500/30 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[10px]">
+                      <span className="text-slate-400">
+                        Biaya: <strong className="text-white font-mono">Rp {(Math.max(0, Number(ex.unitCost || 0)) * reqQty).toLocaleString()}</strong>
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full border font-bold ${
+                          !selectedAsset
+                            ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                            : !isReady
+                            ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
+                            : "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                        }`}
+                      >
+                        {!selectedAsset
+                          ? "⚠ Belum pilih stok"
+                          : !isReady
+                          ? `✕ Stok kurang (${selectedAsset.quantity ?? 0}/${reqQty})`
+                          : `✓ Ready (Stok: ${selectedAsset.quantity ?? 0})`}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
     );
   };
@@ -3480,7 +3640,7 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                 );
                 const pkgEntries = spkOrders.flatMap((o) => {
                   const pkg = normalizeOrderPackaging(o.packaging);
-                  return PACKAGING_SLOTS.filter((s) => pkg[s.key]?.enabled).map((s) => {
+                  const slotEntries = PACKAGING_SLOTS.filter((s) => pkg[s.key]?.enabled).map((s) => {
                     const sl = pkg[s.key]!;
                     return {
                       orderNumber: o.orderNumber,
@@ -3490,6 +3650,14 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                       asset: sl.assetId ? assets.find((a) => a.id === sl.assetId) : undefined,
                     };
                   });
+                  const extraEntries = (pkg.extras || []).map((ex) => ({
+                    orderNumber: o.orderNumber,
+                    slotLabel: "Kemasan Lainnya",
+                    name: ex.name || "Kemasan Lainnya",
+                    qty: Math.max(1, Number(ex.qty) || 1),
+                    asset: ex.assetId ? assets.find((a) => a.id === ex.assetId) : undefined,
+                  }));
+                  return [...slotEntries, ...extraEntries];
                 });
 
                 if (

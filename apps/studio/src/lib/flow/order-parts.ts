@@ -48,11 +48,23 @@ export interface OrderPackagingSlot {
   unitCost?: number | string | null;
 }
 
+export interface OrderPackagingExtraItem {
+  id: string;
+  name: string;
+  assetId?: string | null;
+  qty: number;
+  unitCost?: number | string | null;
+}
+
 export interface OrderPackagingConfig {
   cardboard?: OrderPackagingSlot;
   bubblewrap?: OrderPackagingSlot;
   mailwrap?: OrderPackagingSlot;
+  /** Kemasan lainnya (bisa lebih dari 1 item) */
+  extras?: OrderPackagingExtraItem[];
 }
+
+export type PackagingSlotKey = "cardboard" | "bubblewrap" | "mailwrap";
 
 export interface FlowAssetItem {
   id: string;
@@ -100,7 +112,7 @@ export interface OrderStockReadinessResult {
 }
 
 export const PACKAGING_SLOTS: {
-  key: keyof OrderPackagingConfig;
+  key: PackagingSlotKey;
   label: string;
   shortLabel: string;
   keywords: RegExp;
@@ -325,7 +337,7 @@ export function isPackagingStockAsset(asset: FlowAssetItem): boolean {
 
 export function splitPackagingAssetsBySlot(
   assets: FlowAssetItem[],
-  slotKey: keyof OrderPackagingConfig
+  slotKey: PackagingSlotKey
 ): { matched: FlowAssetItem[]; others: FlowAssetItem[] } {
   const packAssets = assets.filter(isPackagingStockAsset);
   const slotDef = PACKAGING_SLOTS.find((s) => s.key === slotKey);
@@ -417,11 +429,39 @@ export function normalizeOrderPackaging(raw: any): OrderPackagingConfig {
     };
   };
 
+  const extrasRaw = Array.isArray(raw.extras) ? raw.extras : [];
+  const extras: OrderPackagingExtraItem[] = extrasRaw
+    .filter((it: any) => it && typeof it === "object")
+    .map((it: any, idx: number) => ({
+      id: it.id || `pkg-extra-${idx + 1}`,
+      name: it.name || "Kemasan Lainnya",
+      assetId: it.assetId || null,
+      qty: Math.max(1, Number(it.qty) || 1),
+      unitCost:
+        it.unitCost !== undefined && it.unitCost !== null && it.unitCost !== ""
+          ? Number(it.unitCost)
+          : 0,
+    }));
+
   return {
     cardboard: normalizeSlot(raw.cardboard, "Cardboard / Kardus"),
     bubblewrap: normalizeSlot(raw.bubblewrap, "Bubblewrap"),
     mailwrap: normalizeSlot(raw.mailwrap, "Mail Wrap"),
+    extras,
   };
+}
+
+/** Total biaya kemasan (slot utama + kemasan lainnya) */
+export function calculatePackagingCost(pkg: OrderPackagingConfig): number {
+  const total = PACKAGING_SLOTS.reduce((sum, s) => {
+    const sl = pkg[s.key];
+    if (!sl?.enabled) return sum;
+    return sum + Math.max(0, Number(sl.unitCost || 0)) * Math.max(1, Number(sl.qty) || 1);
+  }, 0);
+  const extraTotal = (pkg.extras || []).reduce((sum, ex) => {
+    return sum + Math.max(0, Number(ex.unitCost || 0)) * Math.max(1, Number(ex.qty) || 1);
+  }, 0);
+  return Math.round(total + extraTotal);
 }
 
 /**
@@ -489,6 +529,21 @@ export function evaluateOrderStockReadiness(
         assetId: aid,
       });
     }
+  }
+
+  for (const extra of packaging.extras || []) {
+    const reqQty = Math.max(1, Number(extra.qty) || 1);
+    const aid = extra.assetId || null;
+    if (aid) {
+      demandByAsset.set(aid, (demandByAsset.get(aid) || 0) + reqQty);
+    }
+    trackedEntries.push({
+      kind: "packaging",
+      itemId: `pkg-extra-${extra.id}`,
+      name: extra.name || "Kemasan Lainnya",
+      requiredQty: reqQty,
+      assetId: aid,
+    });
   }
 
   const issues: StockReadinessIssue[] = [];
