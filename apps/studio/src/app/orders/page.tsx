@@ -4765,6 +4765,39 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                 </div>
               </div>
 
+              {/* Komponen Part Pesanan & Packaging dari Stok (auto-terisi dari katalog, default kosong) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                    Komponen Part Pesanan (Stok Part Tambahan)
+                  </h3>
+                  <span className="text-[10px] text-slate-500">
+                    Qty dikalikan {qtyOrder || 1} set pesanan
+                  </span>
+                </div>
+                {orderComponents.length === 0 && (
+                  <p className="text-[10px] text-slate-500">
+                    Belum ada komponen. Pilih produk dari katalog untuk mengisi otomatis, atau
+                    tambahkan part manual di bawah.
+                  </p>
+                )}
+                {renderNon3DComponentsEditor(
+                  orderComponents,
+                  setOrderComponents,
+                  qtyOrder,
+                  (hard) => setHardwareCost(hard)
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                  Packaging / Kemasan (Cardboard, Bubblewrap, Mail Wrap)
+                </h3>
+                {renderPackagingEditor(orderPackaging, setOrderPackaging, (pack) =>
+                  setPackagingCost(pack)
+                )}
+              </div>
+
               {/* Hero Selling Price Section */}
               <div className="bg-gradient-to-r from-rose-600 to-rose-700 rounded-3xl p-6 shadow-xl shadow-rose-600/20 relative overflow-hidden text-white border border-rose-400/20">
                 <div className="absolute top-2 right-2 p-2 opacity-15 pointer-events-none">
@@ -5242,21 +5275,6 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                                 className="w-full px-3 py-1.5 text-xs font-mono rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500"
                               />
                             </div>
-                          </div>
-
-                          <div className="pt-2 border-t border-slate-800/80 space-y-2">
-                            <p className="text-[10px] font-bold text-slate-300 uppercase">
-                              Komponen Part Non-3D &amp; Packaging dari Stok
-                            </p>
-                            {renderNon3DComponentsEditor(
-                              orderComponents,
-                              setOrderComponents,
-                              qtyOrder,
-                              (hard) => setHardwareCost(hard)
-                            )}
-                            {renderPackagingEditor(orderPackaging, setOrderPackaging, (pack) =>
-                              setPackagingCost(pack)
-                            )}
                           </div>
 
                           <div className="pt-2 border-t border-slate-800/80 grid grid-cols-3 gap-2.5 text-xs">
