@@ -7,6 +7,7 @@ import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { DEMO_ORDERS } from "@/lib/demo-data";
 import { ensureFlowOrderExtraColumns } from "@/lib/flow/ensure-order-columns";
 import { normalizeOrderComponents, normalizeOrderPackaging } from "@/lib/flow/order-parts";
+import { resolveOrderDate } from "@/lib/flow/order-date";
 
 export const dynamic = "force-dynamic";
 
@@ -164,6 +165,8 @@ export async function POST(req: NextRequest) {
       weight: body.weight !== undefined && body.weight !== null ? Number(body.weight) : null,
       time: body.time !== undefined && body.time !== null ? Number(body.time) : null,
       dueDate: body.dueDate ? String(body.dueDate) : null,
+      // Tanggal order masuk: manual dari form, default hari ini (Asia/Jakarta) bila kosong
+      orderDate: resolveOrderDate(body.orderDate),
       batchId: body.batchId || null,
       errorMessage: body.errorMessage || null,
       components: normalizeOrderComponents(body.components),

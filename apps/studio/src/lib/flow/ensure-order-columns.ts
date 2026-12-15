@@ -14,7 +14,8 @@ export async function ensureFlowOrderExtraColumns(): Promise<void> {
         await db.execute(sql`
           ALTER TABLE flow_orders
           ADD COLUMN IF NOT EXISTS components jsonb DEFAULT '[]'::jsonb,
-          ADD COLUMN IF NOT EXISTS packaging jsonb DEFAULT '{}'::jsonb;
+          ADD COLUMN IF NOT EXISTS packaging jsonb DEFAULT '{}'::jsonb,
+          ADD COLUMN IF NOT EXISTS order_date text;
         `);
       } catch (err) {
         ensuredPromise = null;

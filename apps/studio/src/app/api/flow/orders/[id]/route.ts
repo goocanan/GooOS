@@ -11,6 +11,7 @@ import {
   normalizeOrderComponents,
   normalizeOrderPackaging,
 } from "@/lib/flow/order-parts";
+import { normalizeOrderDate } from "@/lib/flow/order-date";
 
 export const dynamic = "force-dynamic";
 
@@ -125,6 +126,8 @@ export async function PATCH(
     if (body.weight !== undefined) updateData.weight = Number(body.weight);
     if (body.time !== undefined) updateData.time = Number(body.time);
     if (body.dueDate !== undefined) updateData.dueDate = body.dueDate ? String(body.dueDate) : null;
+    // Tanggal order masuk: bisa dikoreksi manual; null = kembali pakai tanggal pembuatan
+    if (body.orderDate !== undefined) updateData.orderDate = normalizeOrderDate(body.orderDate);
     if (body.modelImageUrl !== undefined) updateData.modelImageUrl = body.modelImageUrl;
     if (body.components !== undefined) updateData.components = normalizeOrderComponents(body.components);
     if (body.packaging !== undefined) updateData.packaging = normalizeOrderPackaging(body.packaging);

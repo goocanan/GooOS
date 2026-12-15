@@ -7,6 +7,10 @@ import { useGooSettings } from "@/hooks/use-goo-settings";
 import { useDemoMode } from "@/hooks/use-demo-mode";
 import { DemoReadOnlyModal } from "@/components/DemoNoticeBanner";
 import {
+  todayLocalDate,
+  jakartaDateFromTimestamp,
+} from "@/lib/flow/order-date";
+import {
   Plus,
   Minus,
   Trash2,
@@ -111,6 +115,8 @@ interface Order {
   weight: number | null;
   time: number | null;
   dueDate: string | null;
+  /** Tanggal order masuk (YYYY-MM-DD). Null pada order lama = pakai createdAt. */
+  orderDate?: string | null;
   modelImageUrl?: string | null;
   batchId?: string | null;
   errorMessage?: string | null;
@@ -401,6 +407,42 @@ export default function OrdersPage() {
     }
   };
 
+  /**
+   * Tanggal order masuk yang ditampilkan:
+   * - orderDate (input manual) → format tanggal saja, tanpa jam
+   * - belum ada orderDate (order lama) → fallback ke createdAt lengkap dengan jam
+   */
+  const formatOrderIncomingDate = (order?: {
+    orderDate?: string | null;
+    createdAt?: string;
+  } | null) => {
+    if (!order) return "-";
+    if (order.orderDate) {
+      const d = new Date(`${order.orderDate}T00:00:00`);
+      if (!isNaN(d.getTime())) {
+        return d.toLocaleDateString("id-ID", {
+          day: "2-digit",
+          month: "short",
+          year: "numeric",
+        });
+      }
+    }
+    return formatOrderDate(order.createdAt);
+  };
+
+  /** Tanggal order masuk untuk keperluan sorting (orderDate diutamakan). */
+  const orderIncomingTime = (order?: {
+    orderDate?: string | null;
+    createdAt?: string;
+  } | null) => {
+    if (!order) return 0;
+    if (order.orderDate) {
+      const t = new Date(`${order.orderDate}T00:00:00`).getTime();
+      if (!isNaN(t)) return t;
+    }
+    return new Date(order.createdAt || 0).getTime();
+  };
+
   // Modals state
   const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
@@ -458,6 +500,7 @@ export default function OrdersPage() {
   const [infill, setInfill] = useState("15");
   const [layerHeight, setLayerHeight] = useState("0.20");
   const [dueDate, setDueDate] = useState("");
+  const [orderDate, setOrderDate] = useState<string>(() => todayLocalDate());
   const [modelImageUrl, setModelImageUrl] = useState<string | null>(null);
   const [isLocked, setIsLocked] = useState(true);
   const [manualPrice, setManualPrice] = useState<number>(0);
@@ -705,8 +748,8 @@ export default function OrdersPage() {
     }, {});
 
     return Object.values(groupedData).sort((a, b) => {
-      const dateA = new Date(a.orders[0]?.createdAt || 0).getTime();
-      const dateB = new Date(b.orders[0]?.createdAt || 0).getTime();
+      const dateA = orderIncomingTime(a.orders[0]);
+      const dateB = orderIncomingTime(b.orders[0]);
       return dateB - dateA;
     });
   }, [filteredOrders]);
@@ -730,8 +773,8 @@ export default function OrdersPage() {
       );
     }
     return list.sort((a, b) => {
-      const timeA = new Date(a.createdAt || 0).getTime();
-      const timeB = new Date(b.createdAt || 0).getTime();
+      const timeA = orderIncomingTime(a);
+      const timeB = orderIncomingTime(b);
       return printQueueSort === "oldest" ? timeA - timeB : timeB - timeA;
     });
   }, [orders, printQueueFilter, printQueueSearch, printQueueSort]);
@@ -976,6 +1019,9 @@ export default function OrdersPage() {
     setInfill(String(order.infill || "15").replace("%", ""));
     setLayerHeight(order.layerHeight || "0.20");
     setDueDate(order.dueDate ? order.dueDate.split("T")[0] || "" : "");
+    setOrderDate(
+      order.orderDate || jakartaDateFromTimestamp(order.createdAt) || todayLocalDate()
+    );
     setModelImageUrl(order.modelImageUrl || null);
     setIsLocked(false);
     setManualPrice(order.price || 0);
@@ -1003,6 +1049,7 @@ export default function OrdersPage() {
     setInfill("15");
     setLayerHeight("0.20");
     setDueDate("");
+    setOrderDate(todayLocalDate());
     setModelImageUrl(null);
     setIsLocked(true);
     setManualPrice(0);
@@ -1581,6 +1628,7 @@ _Terima kasih telah memesan di GOOCANAN!_`;
           weight: Number(item.weight),
           time: Number(item.time),
           dueDate: item.dueDate || null,
+          orderDate: orderDate || null,
           components: item.components ?? orderComponents,
           packaging: item.packaging ?? orderPackaging,
         };
@@ -1632,6 +1680,7 @@ _Terima kasih telah memesan di GOOCANAN!_`;
             weight: Number(item.weight),
             time: Number(item.time),
             dueDate: item.dueDate || null,
+            orderDate: orderDate || null,
             components: item.components ?? orderComponents,
             packaging: item.packaging ?? orderPackaging,
             items: [
@@ -2372,7 +2421,7 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                                 {group.id}
                               </h4>
                               <p className="text-[10px] text-slate-400 font-bold">
-                                {group.orders.length} Model • Klien: {firstOrder.clientName} • Masuk: {formatOrderDate(firstOrder.createdAt)}
+                                {group.orders.length} Model • Klien: {firstOrder.clientName} • Masuk: {formatOrderIncomingDate(firstOrder)}
                               </p>
                             </div>
                           </div>
@@ -2467,7 +2516,7 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                                       No. Pesanan
                                     </span>
                                     <span className="text-[10px] text-slate-500 font-mono">
-                                      • Masuk: {formatOrderDate(order.createdAt)}
+                                      • Masuk: {formatOrderIncomingDate(order)}
                                     </span>
                                   </div>
                                   <div className="flex items-center gap-2 flex-wrap">
@@ -2723,7 +2772,7 @@ _Terima kasih telah memesan di GOOCANAN!_`;
                             <td className="py-3.5 px-4 font-mono font-bold text-white text-sm">
                               <div>#{order.orderNumber}</div>
                               <div className="text-[10px] text-slate-400 font-mono font-normal mt-0.5">
-                                {formatOrderDate(order.createdAt)}
+                                {formatOrderIncomingDate(order)}
                               </div>
                             </td>
                             <td className="py-3.5 px-4">
@@ -3275,10 +3324,10 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                       : `#${printOrderData.data.orderNumber}`}
                   </div>
                   <div className="text-[10px] text-slate-500 mt-0.5">
-                    Tgl Masuk: {formatOrderDate(
+                    Tgl Masuk: {formatOrderIncomingDate(
                       printOrderData.isBatch
-                        ? printOrderData.data.orders?.[0]?.createdAt
-                        : printOrderData.data.createdAt
+                        ? printOrderData.data.orders?.[0]
+                        : printOrderData.data
                     )}
                   </div>
                 </div>
@@ -3988,7 +4037,7 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                                 </span>
                               )}
                               <div className="text-[9px] text-slate-500 font-mono mt-0.5">
-                                {formatOrderDate(order.createdAt)}
+                                {formatOrderIncomingDate(order)}
                               </div>
                             </td>
                             <td className="py-2 px-2.5">
@@ -4438,12 +4487,39 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                 </div>
               </div>
 
-              {/* Order Context (Qty Parts & Due Date) */}
+              {/* Order Context (Tanggal Order Masuk, Qty Parts & Due Date) */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider">
                   Konteks Pesanan
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[10px] font-bold text-slate-400 uppercase">
+                        Tanggal Order Masuk
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setOrderDate(todayLocalDate())}
+                        className="text-[9px] font-bold text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 px-1.5 py-0.5 rounded transition"
+                        title="Set ke tanggal hari ini"
+                      >
+                        Hari ini
+                      </button>
+                    </div>
+                    <input
+                      type="date"
+                      value={orderDate}
+                      onChange={(e) => setOrderDate(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 px-4 text-xs font-mono text-white focus:outline-none focus:border-rose-500"
+                    />
+                    <span className="text-[9px] text-slate-500 block">
+                      {orderDate
+                        ? "Tanggal pesanan diterima dari klien (bisa diisi mundur)"
+                        : "Kosong = otomatis dihitung hari ini saat disimpan"}
+                    </span>
+                  </div>
+
                   <div className="space-y-1">
                     <label className="text-[10px] font-bold text-slate-400 uppercase">
                       Qty Parts per Model (Komponen)

@@ -211,6 +211,7 @@ export const flowOrders = pgTable(
     weight: doublePrecision("weight"),
     time: doublePrecision("time"),
     dueDate: text("due_date"),
+    orderDate: text("order_date"),
     estimatedCompletion: timestamp("estimated_completion"),
     timeRemaining: integer("time_remaining"),
     batchId: varchar("batch_id", { length: 50 }),
