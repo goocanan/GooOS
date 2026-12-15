@@ -12,6 +12,7 @@ import {
   type TransactionInvoiceItemInput,
 } from "@/lib/flow/invoice-transactions";
 import { generateSpoolSku, getFilamentGroupKey } from "@/lib/filament-sku";
+import { ensureFlowInventoryExtraColumns } from "@/lib/flow/ensure-inventory-columns";
 
 export const dynamic = "force-dynamic";
 
@@ -308,6 +309,8 @@ export async function POST(req: NextRequest) {
       const totalQty = breakdown.items.reduce((sum, it) => sum + it.quantity, 0);
       const singleItem = breakdown.items.length === 1 ? breakdown.items[0] : null;
 
+      await ensureFlowInventoryExtraColumns();
+
       const created = await db.transaction(async (tx) => {
         const [insertedTx] = await tx
           .insert(schema.flowTransactions)
@@ -396,6 +399,7 @@ export async function POST(req: NextRequest) {
                   brand,
                   type: materialType,
                   version: null,
+                  storeName: (body.storeName || "").trim() || null,
                   materialType,
                   color,
                   colorHex: item.colorHex || "#3b82f6",

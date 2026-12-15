@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { blockIfDemo } from "@/lib/demo-guard";
 import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { DEMO_INVENTORY } from "@/lib/demo-data";
+import { ensureFlowInventoryExtraColumns } from "@/lib/flow/ensure-inventory-columns";
 
 export const dynamic = "force-dynamic";
 
@@ -73,6 +74,8 @@ export async function PATCH(
     const { id } = await params;
     const body = await req.json();
 
+    await ensureFlowInventoryExtraColumns();
+
     const updateData: Record<string, any> = {
       updatedAt: new Date(),
     };
@@ -86,6 +89,8 @@ export async function PATCH(
     if (body.pricePerGram !== undefined) updateData.pricePerGram = Number(body.pricePerGram);
     if (body.lowStockThreshold !== undefined) updateData.lowStockThreshold = Number(body.lowStockThreshold);
     if (body.productLink !== undefined) updateData.productLink = body.productLink;
+    if (body.storeName !== undefined)
+      updateData.storeName = String(body.storeName || "").trim() || null;
     if (body.type !== undefined) updateData.type = body.type;
     if (body.purchaseDate !== undefined) {
       updateData.purchaseDate = body.purchaseDate ? new Date(body.purchaseDate) : null;

@@ -360,6 +360,10 @@ export default function TransactionsLedgerPage() {
     color: string;
     colorHex: string | null;
     sku: string;
+    storeName?: string | null;
+    pricePerGram?: number | null;
+    initialWeight?: number | null;
+    currentWeight?: number | null;
     purchaseDate?: string | null;
     createdAt?: string | null;
   }>>([]);
@@ -2462,6 +2466,8 @@ export default function TransactionsLedgerPage() {
                     }
                     printersList={printersList}
                     existingFilamentGroups={existingFilamentGroups}
+                    inventorySpools={inventorySpools}
+                    storeName={invoiceMeta.storeName}
                     allAvailableBrands={allAvailableBrands}
                     allColors={allColors}
                     defaultCategoryForNew={

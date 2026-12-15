@@ -10,6 +10,7 @@ import {
   todayLocalDate,
   jakartaDateFromTimestamp,
 } from "@/lib/flow/order-date";
+import { groupFilamentStock } from "@/lib/flow/filament-versions";
 import {
   Plus,
   Minus,
@@ -134,6 +135,8 @@ interface SpoolItem {
   color: string;
   currentWeight: number;
   pricePerGram: number;
+  initialWeight?: number | null;
+  storeName?: string | null;
 }
 
 interface ProductItem {
@@ -343,6 +346,32 @@ export default function OrdersPage() {
   const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
   const [orders, setOrders] = useState<Order[]>([]);
   const [spools, setSpools] = useState<SpoolItem[]>([]);
+
+  // Info versi tiap spul (Nama item + Toko + Harga asli per spul)
+  const spoolVersionInfo = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        versionIndex: number;
+        versionCount: number;
+        unitPrice: number;
+        storeName: string | null;
+      }
+    >();
+    for (const stockItem of groupFilamentStock(spools as any)) {
+      for (const version of stockItem.versions) {
+        for (const spool of version.spools) {
+          map.set(spool.id, {
+            versionIndex: version.versionIndex,
+            versionCount: version.versionCount,
+            unitPrice: version.unitPrice,
+            storeName: version.storeName,
+          });
+        }
+      }
+    }
+    return map;
+  }, [spools]);
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -4466,7 +4495,13 @@ Terima kasih telah mencetak di GOOCANAN GooFlow!`;
                         .filter((s) => (s.currentWeight || 0) > 0)
                         .map((spool) => (
                           <option key={spool.id} value={spool.id}>
-                            {spool.brand} {spool.materialType} {spool.color} — Sisa: {Math.round(spool.currentWeight)}g (@ Rp {Math.round(spool.pricePerGram || 150)}/g)
+                            {(() => {
+                              const info = spoolVersionInfo.get(spool.id);
+                              const verLabel = info
+                                ? ` [Versi ${info.versionIndex}/${info.versionCount}${info.storeName ? ` · ${info.storeName}` : ""} · Rp ${info.unitPrice.toLocaleString()}/spul]`
+                                : "";
+                              return `${spool.brand} ${spool.materialType} ${spool.color}${verLabel} — Sisa: ${Math.round(spool.currentWeight)}g (@ Rp ${Math.round(spool.pricePerGram || 150)}/g)`;
+                            })()}
                           </option>
                         ))}
                     </select>

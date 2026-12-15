@@ -5,6 +5,7 @@ import crypto from "crypto";
 import { blockIfDemo } from "@/lib/demo-guard";
 import { getUserAccess, isAnonymous } from "@/lib/access-guard";
 import { DEMO_INVENTORY } from "@/lib/demo-data";
+import { ensureFlowInventoryExtraColumns } from "@/lib/flow/ensure-inventory-columns";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +47,8 @@ export async function GET(req: NextRequest) {
         total: 0,
       });
     }
+
+    await ensureFlowInventoryExtraColumns();
 
     const items = await (access.isOwner
       ? db
@@ -110,6 +113,8 @@ export async function POST(req: NextRequest) {
     const workspaceId = access.workspaceId || body.workspaceId || "ws_3817e3eb6c344c4da519";
     const userId = access.userId!;
 
+    await ensureFlowInventoryExtraColumns();
+
     const newId = body.id || crypto.randomUUID();
     const purchaseDate = body.purchaseDate ? new Date(body.purchaseDate) : new Date();
     const initialWeight = Number(body.initialWeight) || 1000;
@@ -159,6 +164,7 @@ export async function POST(req: NextRequest) {
         brand: body.brand,
         type: body.type || body.materialType,
         version: body.version || null,
+        storeName: (body.storeName || "").trim() || null,
         materialType: body.materialType,
         color: body.color,
         colorHex: body.colorHex || null,

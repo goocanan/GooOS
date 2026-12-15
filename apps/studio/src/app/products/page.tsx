@@ -7,6 +7,7 @@ import { GooNavbar } from "@/components/GooNavbar";
 import { useDemoMode } from "@/hooks/use-demo-mode";
 import { DemoReadOnlyModal } from "@/components/DemoNoticeBanner";
 import { formatIDR } from "@/lib/flow/pricing";
+import { groupFilamentStock } from "@/lib/flow/filament-versions";
 import {
   Plus,
   Trash2,
@@ -214,6 +215,8 @@ interface Material {
   color: string;
   colorHex?: string | null;
   pricePerGram: number;
+  storeName?: string | null;
+  initialWeight?: number | null;
 }
 
 export default function ProductCatalogPage() {
@@ -224,6 +227,41 @@ export default function ProductCatalogPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [assets, setAssets] = useState<FlowAssetItem[]>([]);
+
+  // Opsi spul unik per versi (Nama item + Toko + Harga asli per spul).
+  // Semua spul dalam satu versi memakai id kanonik (spul tertua) agar dropdown tidak duplikat,
+  // sementara id lama tetap dipetakan ke id kanonik lewat materialOptionIdBySpoolId.
+  const { materialOptions, materialOptionIdBySpoolId } = useMemo(() => {
+    const grouped = groupFilamentStock(materials as any);
+    const byId = new Map(materials.map((m) => [m.id, m]));
+    const options: Array<{
+      id: string;
+      label: string;
+      pricePerGram: number;
+    }> = [];
+    const idMap = new Map<string, string>();
+    for (const stockItem of grouped) {
+      for (const version of stockItem.versions) {
+        const canonicalId = version.spools[0]?.id;
+        const mat = canonicalId ? byId.get(canonicalId) : undefined;
+        if (!canonicalId || !mat) continue;
+        for (const spool of version.spools) idMap.set(spool.id, canonicalId);
+        const versionTag =
+          version.versionCount > 1 || version.storeName
+            ? ` — Versi ${version.versionIndex}/${version.versionCount}${
+                version.storeName ? ` · ${version.storeName}` : ""
+              }`
+            : "";
+        const ppg = Number(mat.pricePerGram) || 150;
+        options.push({
+          id: canonicalId,
+          label: `${mat.brand} ${mat.materialType} • ${mat.color} — Rp ${version.unitPrice.toLocaleString()}/spul (@ Rp ${Math.round(ppg)}/g)${versionTag}`,
+          pricePerGram: ppg,
+        });
+      }
+    }
+    return { materialOptions: options, materialOptionIdBySpoolId: idMap };
+  }, [materials]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
@@ -504,6 +542,8 @@ export default function ProductCatalogPage() {
           materialType: m.materialType || "PLA",
           color: m.color || "Default",
           colorHex: m.colorHex || null,
+          storeName: m.storeName || null,
+          initialWeight: Number(m.initialWeight) || 1000,
           pricePerGram:
             Number(m.pricePerGram) > 0
               ? Number(m.pricePerGram)
@@ -5484,7 +5524,13 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                           Pilihan Spul Filamen Stok
                                         </label>
                                         <select
-                                          value={item.selectedMaterialId || ""}
+                                          value={
+                                            materialOptionIdBySpoolId.get(
+                                              item.selectedMaterialId || ""
+                                            ) ||
+                                            item.selectedMaterialId ||
+                                            ""
+                                          }
                                           onChange={(e) =>
                                             handleItemChange(
                                               itIdx,
@@ -5495,9 +5541,9 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                           className="w-full px-2 py-1.5 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-rose-500 truncate"
                                         >
                                           <option value="">Kustom Filamen</option>
-                                          {materials.map((m) => (
-                                            <option key={m.id} value={m.id}>
-                                              {m.brand} {m.materialType} • {m.color} (@ Rp {Math.round(m.pricePerGram || 150)}/g)
+                                          {materialOptions.map((opt) => (
+                                            <option key={opt.id} value={opt.id}>
+                                              {opt.label}
                                             </option>
                                           ))}
                                         </select>
@@ -5665,7 +5711,13 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                                     <span>Slot Filament #{slIdx + 1}</span>
                                                   </label>
                                                   <select
-                                                    value={slot.selectedMaterialId || ""}
+                                                    value={
+                                                      materialOptionIdBySpoolId.get(
+                                                        slot.selectedMaterialId || ""
+                                                      ) ||
+                                                      slot.selectedMaterialId ||
+                                                      ""
+                                                    }
                                                     onChange={(e) => {
                                                       const mid = e.target.value || null;
                                                       const mObj = materials.find((m) => m.id === mid);
@@ -5679,9 +5731,9 @@ ${p.description ? `Deskripsi: ${p.description}\n` : ""}${p.referenceLink ? `Ref:
                                                     className="w-full px-2 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-700 text-white truncate"
                                                   >
                                                     <option value="">-- Kustom Jenis &amp; Warna Filamen --</option>
-                                                    {materials.map((m) => (
-                                                      <option key={m.id} value={m.id}>
-                                                        {m.brand} {m.materialType} • {m.color} (@ Rp {Math.round(m.pricePerGram || 150)}/g)
+                                                    {materialOptions.map((opt) => (
+                                                      <option key={opt.id} value={opt.id}>
+                                                        {opt.label}
                                                       </option>
                                                     ))}
                                                   </select>

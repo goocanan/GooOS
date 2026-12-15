@@ -27,6 +27,7 @@ export const flowInventory = pgTable(
     brand: varchar("brand", { length: 255 }).notNull(),
     type: varchar("type", { length: 255 }),
     version: varchar("version", { length: 255 }),
+    storeName: text("store_name"),
     materialType: text("material_type").notNull(),
     color: varchar("color", { length: 100 }).notNull(),
     colorHex: varchar("color_hex", { length: 20 }),

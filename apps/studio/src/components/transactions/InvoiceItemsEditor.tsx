@@ -26,11 +26,23 @@ import {
   calculateInvoicePricingBreakdown,
   type TransactionInvoiceItemInput,
 } from "@/lib/flow/invoice-transactions";
+import {
+  filamentNameKey,
+  filamentVersionKey,
+  groupFilamentStock,
+  type FilamentStockSpool,
+  type FilamentStockVersion,
+  type FilamentStockItem,
+} from "@/lib/flow/filament-versions";
 
 export interface InvoiceItemDraft extends TransactionInvoiceItemInput {
   unitPriceInput: string;
   quantityInput: string;
   initialWeightInput: string;
+  /** Nama item stok filament yang dipilih (Brand + Material + Warna). */
+  stockNameKey?: string;
+  /** Versi stok terpilih (Nama + Toko + Harga Asli). */
+  stockVersionKey?: string;
 }
 
 export function createEmptyInvoiceItem(
@@ -98,6 +110,8 @@ interface InvoiceItemsEditorProps {
   onChangeTotalPaid: (val: string) => void;
   printersList: Array<{ id: string; name: string; model: string }>;
   existingFilamentGroups: ExistingFilamentGroup[];
+  inventorySpools?: FilamentStockSpool[];
+  storeName?: string;
   allAvailableBrands: string[];
   allColors: Array<{ name: string; hex: string }>;
   defaultCategoryForNew?: string;
@@ -114,10 +128,16 @@ export function InvoiceItemsEditor({
   onChangeTotalPaid,
   printersList,
   existingFilamentGroups,
+  inventorySpools = [],
+  storeName = "",
   allAvailableBrands,
   allColors,
   defaultCategoryForNew = "filament",
 }: InvoiceItemsEditorProps) {
+  const stockItems = useMemo(
+    () => groupFilamentStock(inventorySpools),
+    [inventorySpools]
+  );
   const normalizedInputs: TransactionInvoiceItemInput[] = useMemo(
     () =>
       items.map((it) => ({
@@ -168,6 +188,23 @@ export function InvoiceItemsEditor({
         return next;
       })
     );
+  };
+
+  const applyStockVersion = (
+    idx: number,
+    stockItem: FilamentStockItem,
+    version: FilamentStockVersion
+  ) => {
+    updateItem(idx, {
+      brand: stockItem.brand,
+      materialType: stockItem.materialType,
+      color: stockItem.color,
+      colorHex: version.colorHex || stockItem.colorHex || "#3b82f6",
+      unitPriceInput: String(version.unitPrice),
+      description: stockItem.name,
+      stockNameKey: stockItem.nameKey,
+      stockVersionKey: version.key,
+    });
   };
 
   const handleCategoryChange = (idx: number, nextCat: string) => {
@@ -259,6 +296,32 @@ export function InvoiceItemsEditor({
                   detectedSeq
                 )
               : "";
+
+          const typedNameKey = isFilament
+            ? filamentNameKey(item.brand, item.materialType, item.color)
+            : "";
+          const stockItem = isFilament
+            ? stockItems.find((s) => s.nameKey === item.stockNameKey) ||
+              stockItems.find((s) => s.nameKey === typedNameKey) ||
+              null
+            : null;
+          const currentUnitPrice = Math.max(
+            0,
+            parseFloat(item.unitPriceInput) || 0
+          );
+          const currentVersionKey = isFilament
+            ? filamentVersionKey({
+                brand: item.brand,
+                materialType: item.materialType,
+                color: item.color,
+                storeName: storeName || "",
+                unitPrice: currentUnitPrice,
+              })
+            : "";
+          const matchedVersion = stockItem
+            ? stockItem.versions.find((v) => v.key === currentVersionKey) || null
+            : null;
+          const itemQty = Math.max(1, parseInt(item.quantityInput, 10) || 1);
 
           return (
             <div
@@ -404,34 +467,111 @@ export function InvoiceItemsEditor({
                     </span>
                   </div>
 
-                  {existingFilamentGroups.length > 0 && (
-                    <select
-                      onChange={(e) => {
-                        const grp = existingFilamentGroups.find(
-                          (g) => g.key === e.target.value
-                        );
-                        if (grp) {
-                          updateItem(idx, {
-                            brand: grp.brand,
-                            materialType: grp.materialType,
-                            color: grp.color,
-                            colorHex: grp.colorHex || "#3b82f6",
-                          });
-                        }
-                      }}
-                      defaultValue=""
-                      className="w-full px-2.5 py-1.5 text-[11px] rounded-lg bg-slate-950 border border-slate-800 text-white"
-                    >
-                      <option value="">
-                        -- Pilih Kelompok Spul Terdaftar (Opsional) --
-                      </option>
-                      {existingFilamentGroups.map((grp) => (
-                        <option key={grp.key} value={grp.key}>
-                          {grp.brand} {grp.materialType} • {grp.color} (Seri #
-                          {grp.nextSeq}: {grp.nextSku})
-                        </option>
-                      ))}
-                    </select>
+                  {stockItems.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[9px] text-slate-400 font-bold mb-1">
+                            Pilih Nama Item dari Stok Filament ({stockItems.length} nama)
+                          </label>
+                          <select
+                            value={stockItem?.nameKey || ""}
+                            onChange={(e) => {
+                              const nextNameKey = e.target.value;
+                              if (!nextNameKey) {
+                                updateItem(idx, {
+                                  stockNameKey: undefined,
+                                  stockVersionKey: undefined,
+                                });
+                                return;
+                              }
+                              const picked = stockItems.find(
+                                (s) => s.nameKey === nextNameKey
+                              );
+                              if (picked && picked.versions[0]) {
+                                applyStockVersion(idx, picked, picked.versions[0]);
+                              }
+                            }}
+                            className="w-full px-2.5 py-1.5 text-[11px] rounded-lg bg-slate-950 border border-slate-800 text-white"
+                          >
+                            <option value="">
+                              -- Pilih Nama Item yang Sudah Ada di Stok --
+                            </option>
+                            {stockItems.map((s) => (
+                              <option key={s.nameKey} value={s.nameKey}>
+                                {s.name} — {s.totalSpools} spul
+                                {s.versions.length > 1
+                                  ? ` • ${s.versions.length} versi`
+                                  : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {stockItem && (
+                          <div>
+                            <label className="block text-[9px] text-slate-400 font-bold mb-1">
+                              Versi Item (Toko &amp; Harga Asli per Spul)
+                            </label>
+                            <select
+                              value={matchedVersion?.key || ""}
+                              onChange={(e) => {
+                                const nextKey = e.target.value;
+                                const picked = stockItem.versions.find(
+                                  (v) => v.key === nextKey
+                                );
+                                if (picked) applyStockVersion(idx, stockItem, picked);
+                                else
+                                  updateItem(idx, { stockVersionKey: undefined });
+                              }}
+                              className="w-full px-2.5 py-1.5 text-[11px] rounded-lg bg-slate-950 border border-slate-800 text-white"
+                            >
+                              <option value="">
+                                — Versi Baru (toko / harga asli berbeda) —
+                              </option>
+                              {stockItem.versions.map((v) => (
+                                <option key={v.key} value={v.key}>
+                                  Versi {v.versionIndex}/{v.versionCount}:{" "}
+                                  {v.storeName || "Tanpa toko"} • Rp{" "}
+                                  {v.unitPrice.toLocaleString()}/spul ({v.spoolCount}{" "}
+                                  spul)
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+
+                      {matchedVersion ? (
+                        <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-950/40 border border-emerald-700/40 text-[10px] text-emerald-300">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>
+                            Qty stok bertambah: {matchedVersion.spoolCount} spul →{" "}
+                            <strong>
+                              {matchedVersion.spoolCount + itemQty} spul
+                            </strong>{" "}
+                            (versi {matchedVersion.versionIndex}/
+                            {matchedVersion.versionCount}
+                            {matchedVersion.storeName
+                              ? ` • ${matchedVersion.storeName}`
+                              : ""}{" "}
+                            • Rp {matchedVersion.unitPrice.toLocaleString()}/spul).
+                            Toko transaksi: {storeName.trim() || "belum diisi"}.
+                          </span>
+                        </div>
+                      ) : stockItem ? (
+                        <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-950/40 border border-amber-700/40 text-[10px] text-amber-300">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>
+                            Nama &quot;{stockItem.name}&quot; sudah ada (
+                            {stockItem.totalSpools} spul, {stockItem.versions.length}{" "}
+                            versi), tapi toko / harga asli berbeda → spul baru
+                            disimpan sebagai <strong>versi lainnya</strong> (versi
+                            ke-{stockItem.versions.length + 1}).
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
                   )}
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
