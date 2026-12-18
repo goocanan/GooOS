@@ -157,6 +157,27 @@ const GOOPRINT_NAV_ITEMS = [
   },
 ];
 
+const GOOFORGE_SUBMENUS: Array<{
+  name: string;
+  href: string;
+  icon: string;
+  badge?: string;
+  desc: string;
+  group: string;
+}> = [
+  { name: "Dashboard", href: "/forge", icon: "🧭", badge: "Center", desc: "Personal Command Center", group: "Main Menu" },
+  { name: "Ideas", href: "/forge/ideas", icon: "💡", badge: "Capture", desc: "Inbox, develop & convert", group: "Main Menu" },
+  { name: "Projects", href: "/forge/projects", icon: "📐", badge: "Command", desc: "Projects & milestones", group: "Main Menu" },
+  { name: "Tasks", href: "/forge/tasks", icon: "✅", badge: "Next", desc: "List, Kanban & Timeline", group: "Main Menu" },
+  { name: "Components & BOM", href: "/forge/bom", icon: "🔩", badge: "Cost", desc: "Catalog & nested BOM", group: "Engineering" },
+  { name: "Experiments", href: "/forge/experiments", icon: "🧪", badge: "Lab", desc: "Test plans & outcomes", group: "Engineering" },
+  { name: "Knowledge Library", href: "/forge/knowledge", icon: "📚", badge: "Docs", desc: "Technical notes & versions", group: "Engineering" },
+  { name: "Mind Map & Graph", href: "/forge/graph", icon: "🕸️", badge: "Visual", desc: "Knowledge Graph & Mind Map", group: "Engineering" },
+  { name: "Content Hub", href: "/forge/content", icon: "🎬", badge: "Studio", desc: "Script, shots & snapshots", group: "Content" },
+  { name: "AI Assistant", href: "/forge/ai", icon: "✨", badge: "Approve", desc: "Drafts, research & review", group: "System" },
+  { name: "Settings", href: "/forge/settings", icon: "⚙️", badge: "Config", desc: "Widgets, AI & backup", group: "System" },
+];
+
 const DASHBOARD_NAV_ITEMS = [
   {
     name: "Dashboard Universal",
@@ -178,6 +199,13 @@ const DASHBOARD_NAV_ITEMS = [
     icon: "📐",
     badge: "Design",
     desc: "Desain proyek 3D, batching bed, & kalkulator",
+  },
+  {
+    name: "GooForge Workspace",
+    href: "/forge",
+    icon: "⚒️",
+    badge: "Forge",
+    desc: "Ide engineering, proyek, BOM, knowledge & AI copilot",
   },
   {
     name: "GooPrint CAD Studio",
@@ -270,16 +298,26 @@ export function GooNavbar() {
     pathname.startsWith("/content");
 
   const isCadActive = pathname.startsWith("/cad");
+  const isForgeActive = pathname.startsWith("/forge");
   const isDashboardActive = pathname === "/dashboard" || pathname === "/";
 
   const currentApp = (() => {
+    if (isForgeActive) return GOO_APPS.find((a) => a.id === "gooforge") || { id: "gooforge", name: "GooForge", icon: "⚒️", color: "#f97316", href: "/forge" };
     if (isFlowActive) return GOO_APPS.find((a) => a.id === "3dflow") || { id: "3dflow", name: "GooFlow", icon: "⚡", color: "#f43f5e", href: "/orders" };
     if (isStudioActive) return GOO_APPS.find((a) => a.id === "goo-studio") || { id: "goo-studio", name: "GOO-Studio", icon: "📐", color: "#6366f1", href: "/projects" };
     if (isCadActive) return GOO_APPS.find((a) => a.id === "gooprint") || { id: "gooprint", name: "GooPrint", icon: "🎨", color: "#06b6d4", href: "/cad" };
     return { id: "dashboard", name: "Dashboard", icon: "📊", color: "#10b981", href: "/dashboard" };
   })();
 
-  const activeSubmenus = (() => {
+  const activeSubmenus: Array<{
+    name: string;
+    href: string;
+    icon: string;
+    badge?: string;
+    desc: string;
+    group?: string;
+  }> = (() => {
+    if (isForgeActive) return GOOFORGE_SUBMENUS;
     if (isFlowActive) return FLOW_SUBMENUS;
     if (isStudioActive) return STUDIO_SUBMENUS;
     if (isCadActive) return GOOPRINT_NAV_ITEMS;
@@ -398,43 +436,53 @@ export function GooNavbar() {
           )}
 
           {/* Submenu Item Links */}
-          {activeSubmenus.map((item) => {
+          {activeSubmenus.map((item, idx) => {
             const isActive =
               pathname === item.href ||
               (item.href.includes("?") && pathname === item.href.split("?")[0]);
+            const prevGroup = idx > 0 ? activeSubmenus[idx - 1]?.group : undefined;
+            const showGroupHeader = !isSidebarCollapsed && item.group && item.group !== prevGroup;
 
             return (
-              <Link
-                key={item.name}
-                href={item.href}
-                className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-all group ${
-                  isActive
-                    ? isFlowActive
-                      ? "bg-rose-500/20 text-rose-300 font-bold border border-rose-500/30 shadow-md shadow-rose-500/10"
-                      : isStudioActive
-                      ? "bg-indigo-500/20 text-indigo-300 font-bold border border-indigo-500/30 shadow-md shadow-indigo-500/10"
-                      : isCadActive
-                      ? "bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/30 shadow-md shadow-cyan-500/10"
-                      : "bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30 shadow-md shadow-emerald-500/10"
-                    : "text-slate-400 hover:text-white hover:bg-slate-900/80 border border-transparent"
-                } ${isSidebarCollapsed ? "justify-center px-2 py-2.5" : ""}`}
-                title={item.name}
-              >
-                <span className="text-base shrink-0 group-hover:scale-110 transition-transform">
-                  {item.icon}
-                </span>
-
-                {!isSidebarCollapsed && (
-                  <div className="flex-1 min-w-0 flex items-center justify-between gap-1">
-                    <span className="truncate">{item.name}</span>
-                    {item.badge && (
-                      <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800/80 text-slate-400 shrink-0">
-                        {item.badge}
-                      </span>
-                    )}
+              <div key={item.name}>
+                {showGroupHeader && (
+                  <div className="px-2.5 pt-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    {item.group}
                   </div>
                 )}
-              </Link>
+                <Link
+                  href={item.href}
+                  className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-all group ${
+                    isActive
+                      ? isForgeActive
+                        ? "bg-orange-500/20 text-orange-300 font-bold border border-orange-500/30 shadow-md shadow-orange-500/10"
+                        : isFlowActive
+                        ? "bg-rose-500/20 text-rose-300 font-bold border border-rose-500/30 shadow-md shadow-rose-500/10"
+                        : isStudioActive
+                        ? "bg-indigo-500/20 text-indigo-300 font-bold border border-indigo-500/30 shadow-md shadow-indigo-500/10"
+                        : isCadActive
+                        ? "bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/30 shadow-md shadow-cyan-500/10"
+                        : "bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30 shadow-md shadow-emerald-500/10"
+                      : "text-slate-400 hover:text-white hover:bg-slate-900/80 border border-transparent"
+                  } ${isSidebarCollapsed ? "justify-center px-2 py-2.5" : ""}`}
+                  title={item.name}
+                >
+                  <span className="text-base shrink-0 group-hover:scale-110 transition-transform">
+                    {item.icon}
+                  </span>
+
+                  {!isSidebarCollapsed && (
+                    <div className="flex-1 min-w-0 flex items-center justify-between gap-1">
+                      <span className="truncate">{item.name}</span>
+                      {item.badge && (
+                        <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800/80 text-slate-400 shrink-0">
+                          {item.badge}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </Link>
+              </div>
             );
           })}
         </div>
@@ -527,6 +575,23 @@ export function GooNavbar() {
                     <div className="flex-1 min-w-0">
                       <div className="font-bold text-white">GOO-Studio</div>
                       <div className="text-[10px] text-slate-400 truncate">Proyek STL & batching bed</div>
+                    </div>
+                  </Link>
+
+                  {/* GooForge */}
+                  <Link
+                    href="/forge"
+                    onClick={() => setAppsDropdownOpen(false)}
+                    className={`flex items-center gap-2.5 p-2 rounded-xl text-xs transition-all ${
+                      isForgeActive
+                        ? "bg-orange-500/20 text-orange-300 font-bold border border-orange-500/30"
+                        : "hover:bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    <span className="text-base">⚒️</span>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-bold text-white">GooForge</div>
+                      <div className="text-[10px] text-slate-400 truncate">From Ideas to Execution</div>
                     </div>
                   </Link>
 
@@ -695,6 +760,7 @@ export function GooNavbar() {
                     { name: "GooFlow", href: "/orders", icon: "⚡", active: isFlowActive },
                     { name: "GOO-Studio", href: "/projects", icon: "📐", active: isStudioActive },
                     { name: "GooPrint", href: "/cad", icon: "🎨", active: isCadActive },
+                    { name: "GooForge", href: "/forge", icon: "⚒️", active: isForgeActive },
                   ].map((app) => (
                     <Link
                       key={app.name}

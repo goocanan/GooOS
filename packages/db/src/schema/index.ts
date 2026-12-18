@@ -962,3 +962,8 @@ export const verification = pgTable(
 // 3D PRINTING & FLOW SCHEMAS
 // ──────────────────────────────────────────────
 export * from "./flow";
+
+// ──────────────────────────────────────────────
+// GOOFORGE WORKSPACE SCHEMAS
+// ──────────────────────────────────────────────
+export * from "./forge";
