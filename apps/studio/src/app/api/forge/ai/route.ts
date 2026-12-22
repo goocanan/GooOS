@@ -203,6 +203,13 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Proposal AI tidak ditemukan." }, { status: 404 });
     }
 
+    if (proposal.status !== "pending") {
+      return NextResponse.json(
+        { success: false, error: `Proposal AI ini sudah berstatus '${proposal.status}' dan tidak dapat diproses ulang.` },
+        { status: 409 }
+      );
+    }
+
     if (decision === "reject") {
       const [rejected] = await db
         .update(schema.forgeAiProposals)
