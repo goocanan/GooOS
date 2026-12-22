@@ -273,7 +273,7 @@ export default function ForgeIdeasPage() {
       const json = await res.json();
       if (json.success) {
         setConvertOpen(false);
-        showToast("Ide berhasil dikonversi menjadi Proyek!");
+        showToast(json.notice || "Ide berhasil dikonversi menjadi Proyek!");
         await refresh();
         router.push(`/forge/projects?id=${json.data.project.id}`);
       } else {

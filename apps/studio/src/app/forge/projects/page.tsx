@@ -175,7 +175,7 @@ export default function ForgeProjectsPage() {
       setNewObjectives("");
       setCreateOpen(false);
       setSelectedId(json.data.id);
-      showToast(`Proyek ${json.data.code} berhasil dibuat.`);
+      showToast(json.notice || `Proyek ${json.data.code} berhasil dibuat.`);
       await refresh();
     } else {
       showToast(json.error || "Gagal membuat proyek.");

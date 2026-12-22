@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db, schema } from "@gooos/db";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import crypto from "crypto";
 import { resolveForgeReadContext, resolveForgeWriteContext } from "@/lib/forge/auth-context";
 import { buildStarterSeedForWorkspace } from "@/lib/forge/demo-data";
@@ -112,13 +112,14 @@ export async function POST(req: NextRequest) {
 
       const syncedTime = new Date();
       let syncedCount = 0;
+      let missingCount = 0;
 
       for (const comp of components) {
-        const lowerName = comp.name.toLowerCase();
-        const matchedAsset =
-          (comp.externalId && assets.find((a) => a.id === comp.externalId)) ||
-          assets.find((a) => lowerName.includes(a.name.toLowerCase()) || a.name.toLowerCase().includes(lowerName));
+        if (!comp.externalId || comp.externalApp !== "GooFlow") {
+          continue;
+        }
 
+        const matchedAsset = assets.find((a) => a.id === comp.externalId);
         if (matchedAsset) {
           await db
             .update(schema.forgeComponents)
@@ -137,39 +138,49 @@ export async function POST(req: NextRequest) {
           continue;
         }
 
-        if (comp.category === "3D printing materials") {
-          const matchedSpool =
-            (comp.externalId && spools.find((s) => s.id === comp.externalId)) ||
-            spools.find(
+        const matchedSpool = spools.find((s) => s.id === comp.externalId);
+        if (matchedSpool) {
+          const normBrand = String(matchedSpool.brand || "").trim().toLowerCase();
+          const normMat = String(matchedSpool.materialType || "").trim().toLowerCase();
+          const normColor = String(matchedSpool.color || "").trim().toLowerCase();
+          const totalGrams = spools
+            .filter(
               (s) =>
-                lowerName.includes(s.materialType.toLowerCase()) ||
-                lowerName.includes(s.brand.toLowerCase())
-            );
-          if (matchedSpool) {
-            const totalGrams = spools
-              .filter(
-                (s) =>
-                  s.materialType.toLowerCase() === matchedSpool.materialType.toLowerCase()
-              )
-              .reduce((acc, s) => acc + Number(s.currentWeight || 0), 0);
+                String(s.brand || "").trim().toLowerCase() === normBrand &&
+                String(s.materialType || "").trim().toLowerCase() === normMat &&
+                String(s.color || "").trim().toLowerCase() === normColor
+            )
+            .reduce((acc, s) => acc + Number(s.currentWeight || 0), 0);
 
-            await db
-              .update(schema.forgeComponents)
-              .set({
-                stockSource: "gooflow",
-                externalApp: "GooFlow",
-                externalId: matchedSpool.id,
-                stockReference: `GooFlow Filament (${matchedSpool.materialType})`,
-                manualStockQty: Math.round(totalGrams),
-                estimatedPrice: Number(matchedSpool.pricePerGram || comp.estimatedPrice),
-                stockSyncedAt: syncedTime,
-                updatedBy: ctx.userId,
-                updatedAt: syncedTime,
-              })
-              .where(eq(schema.forgeComponents.id, comp.id));
-            syncedCount++;
-          }
+          await db
+            .update(schema.forgeComponents)
+            .set({
+              stockSource: "gooflow",
+              externalApp: "GooFlow",
+              externalId: matchedSpool.id,
+              stockReference: `GooFlow Filament (${matchedSpool.brand} ${matchedSpool.materialType} ${matchedSpool.color})`,
+              manualStockQty: Math.round(totalGrams),
+              estimatedPrice: Number(matchedSpool.pricePerGram || comp.estimatedPrice),
+              stockSyncedAt: syncedTime,
+              updatedBy: ctx.userId,
+              updatedAt: syncedTime,
+            })
+            .where(eq(schema.forgeComponents.id, comp.id));
+          syncedCount++;
+          continue;
         }
+
+        // Linked item no longer exists in GooFlow -> mark stock unknown ("cek stok")
+        await db
+          .update(schema.forgeComponents)
+          .set({
+            manualStockQty: null,
+            stockSyncedAt: syncedTime,
+            updatedBy: ctx.userId,
+            updatedAt: syncedTime,
+          })
+          .where(eq(schema.forgeComponents.id, comp.id));
+        missingCount++;
       }
 
       await recordForgeAudit({
@@ -178,12 +189,13 @@ export async function POST(req: NextRequest) {
         entityType: "component",
         entityId: "gooflow_sync",
         action: "sync_gooflow_stock",
-        summary: `Sinkronisasi read-only stok GooFlow: ${syncedCount} komponen terhubung.`,
+        summary: `Sinkronisasi read-only stok GooFlow: ${syncedCount} terhubung, ${missingCount} tidak ditemukan.`,
       });
 
       return NextResponse.json({
         success: true,
         syncedCount,
+        missingCount,
         syncedAt: syncedTime.toISOString(),
       });
     }
@@ -191,6 +203,29 @@ export async function POST(req: NextRequest) {
     const name = typeof body.name === "string" ? body.name.trim() : "";
     if (!name) {
       return NextResponse.json({ success: false, error: "Nama komponen wajib diisi." }, { status: 400 });
+    }
+
+    // Reuse existing component if importing an already-linked GooFlow item
+    if (body.externalApp === "GooFlow" && body.externalId) {
+      const [existingLinked] = await db
+        .select()
+        .from(schema.forgeComponents)
+        .where(
+          and(
+            eq(schema.forgeComponents.workspaceId, ctx.workspaceId),
+            eq(schema.forgeComponents.externalApp, "GooFlow"),
+            eq(schema.forgeComponents.externalId, body.externalId)
+          )
+        )
+        .limit(1);
+
+      if (existingLinked) {
+        return NextResponse.json({
+          success: true,
+          data: existingLinked,
+          reused: true,
+        });
+      }
     }
 
     const id = `comp_${crypto.randomUUID().slice(0, 10)}`;

@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { ForgeShell } from "@/components/forge/ForgeShell";
 import { useForge } from "@/components/forge/ForgeProvider";
 import { COMPONENT_CATEGORIES, formatCurrencyIDR } from "@/lib/forge/types";
+import { calculateHarusDibeli } from "@/lib/forge/shortage";
 import {
   RefreshCw,
   Plus,
@@ -156,6 +157,28 @@ export default function ForgeBomPage() {
     }
   };
 
+  useEffect(() => {
+    if (tab !== "buy") return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/forge/components", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "sync_gooflow_stock" }),
+        });
+        if (!cancelled && res.ok) {
+          await refresh();
+        }
+      } catch {
+        // Non-blocking refresh
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tab]);
+
   const handleImportFromGooFlow = async (gfItem: any) => {
     const res = await fetch("/api/forge/components", {
       method: "POST",
@@ -174,7 +197,11 @@ export default function ForgeBomPage() {
     });
     const json = await res.json();
     if (json.success) {
-      showToast(`'${gfItem.name}' di-link dari GooFlow!`);
+      showToast(
+        json.reused
+          ? `'${gfItem.name}' sudah terhubung — menggunakan komponen yang ada.`
+          : `'${gfItem.name}' di-link dari GooFlow!`
+      );
       await refresh();
     }
   };
@@ -287,93 +314,18 @@ export default function ForgeBomPage() {
     URL.revokeObjectURL(url);
   };
 
-  const toBuyList = useMemo(() => {
-    const activeProjects = data.projects.filter((p) => p.status === "active");
-    const activeProjectMap = new Map(activeProjects.map((p) => [p.id, p]));
-
-    const grouped = new Map<
-      string,
-      {
-        key: string;
-        componentId: string | null;
-        name: string;
-        unit: string;
-        requiredQty: number;
-        unitPrice: number;
-        stockQty: number | null;
-        projectCodes: Set<string>;
-      }
-    >();
-
-    for (const item of data.bomItems) {
-      if (item.itemType !== "component") continue;
-      const proj = activeProjectMap.get(item.projectId);
-      if (!proj) continue;
-
-      const comp = item.componentId ? compMap.get(item.componentId) : null;
-      const unit = String(item.unit || comp?.unit || "pcs").trim().toLowerCase();
-      const compKey = item.componentId
-        ? `comp:${item.componentId}`
-        : `custom:${String(item.customName || item.id).trim().toLowerCase()}`;
-      const key = `${compKey}::${unit}`;
-
-      const rawStock = comp?.externalStockQty;
-      const compUnit = String(comp?.unit || unit).trim().toLowerCase();
-      const hasKnownStock =
-        comp != null &&
-        rawStock !== null &&
-        rawStock !== undefined &&
-        String(rawStock) !== "" &&
-        !Number.isNaN(Number(rawStock)) &&
-        compUnit === unit;
-
-      const existing = grouped.get(key);
-      const itemQty = Number(item.requiredQty || 0);
-      const itemPrice = Number(item.estimatedUnitPrice || comp?.estimatedPrice || 0);
-
-      if (existing) {
-        existing.requiredQty += itemQty;
-        if (existing.unitPrice === 0 && itemPrice > 0) existing.unitPrice = itemPrice;
-        existing.projectCodes.add(proj.code || proj.name);
-      } else {
-        grouped.set(key, {
-          key,
-          componentId: item.componentId || null,
-          name: comp?.name || item.customName || item.id,
-          unit,
-          requiredQty: itemQty,
-          unitPrice: itemPrice,
-          stockQty: hasKnownStock ? Number(rawStock) : null,
-          projectCodes: new Set([proj.code || proj.name]),
-        });
-      }
-    }
-
-    return Array.from(grouped.values())
-      .map((entry) => {
-        const isUnknownStock = entry.stockQty === null;
-        const shortage = isUnknownStock
-          ? null
-          : Math.max(0, entry.requiredQty - entry.stockQty!);
-        const estimatedCost = isUnknownStock
-          ? entry.requiredQty * entry.unitPrice
-          : shortage! * entry.unitPrice;
-        return {
-          ...entry,
-          isUnknownStock,
-          shortage,
-          estimatedCost,
-          projectList: Array.from(entry.projectCodes),
-        };
-      })
-      .filter((entry) => entry.isUnknownStock || (entry.shortage ?? 0) > 0)
-      .sort((a, b) => b.estimatedCost - a.estimatedCost);
-  }, [data.projects, data.bomItems, compMap]);
-
-  const toBuyTotalCost = useMemo(
-    () => toBuyList.reduce((sum, item) => sum + item.estimatedCost, 0),
-    [toBuyList]
+  const shortageResult = useMemo(
+    () =>
+      calculateHarusDibeli({
+        projects: data.projects,
+        bomItems: data.bomItems,
+        components: data.components,
+      }),
+    [data.projects, data.bomItems, data.components]
   );
+  const toBuyList = shortageResult.items;
+  const toBuyTotalCost = shortageResult.shortageTotalCost;
+  const toBuyUnknownTotalCost = shortageResult.unknownTotalCost;
 
   // Group hierarchical BOM
   const rootItems = projectBom.filter((b) => !b.parentBomId);
@@ -559,11 +511,19 @@ export default function ForgeBomPage() {
                   Total kebutuhan komponen dari proyek berstatus aktif dikurangi stok sekali per komponen &amp; satuan.
                 </p>
               </div>
-              <div className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs">
-                <span className="text-slate-400">Total Estimasi Biaya: </span>
-                <span className="font-mono font-bold text-orange-400">
-                  {formatCurrencyIDR(toBuyTotalCost)}
-                </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs">
+                  <span className="text-slate-400">Estimasi Kekurangan: </span>
+                  <span className="font-mono font-bold text-orange-400">
+                    {formatCurrencyIDR(toBuyTotalCost)}
+                  </span>
+                </div>
+                <div className="px-3 py-1.5 rounded-xl bg-slate-950 border border-amber-500/30 text-xs">
+                  <span className="text-slate-400">Belum Diketahui (cek stok): </span>
+                  <span className="font-mono font-bold text-amber-300">
+                    {formatCurrencyIDR(toBuyUnknownTotalCost)}
+                  </span>
+                </div>
               </div>
             </div>
 

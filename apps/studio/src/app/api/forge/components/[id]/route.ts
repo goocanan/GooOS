@@ -46,6 +46,8 @@ export async function PATCH(
     }
     if (body.stockSource === "gooflow") {
       updates.stockSyncedAt = new Date();
+    } else if (body.stockSource === "manual" || body.externalId === null) {
+      updates.stockSyncedAt = null;
     }
 
     const [updated] = await db
