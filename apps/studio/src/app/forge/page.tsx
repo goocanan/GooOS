@@ -320,7 +320,7 @@ export default function ForgeDashboardPage() {
                     ) : (
                       <EyeOff className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                     )}
-                    <span className={w.visible ? "text-slate-100 truncate" : "text-slate-500 line-through truncate"}>
+                    <span className={w.visible ? "text-slate-100 break-words" : "text-slate-500 line-through break-words"}>
                       {w.label}
                     </span>
                   </button>
@@ -400,7 +400,7 @@ export default function ForgeDashboardPage() {
                                     <CheckCircle2 className="w-4 h-4" />
                                   </button>
                                   <div className="min-w-0">
-                                    <div className="text-xs font-semibold text-slate-100 truncate">
+                                    <div className="text-xs font-semibold text-slate-100 break-words">
                                       {t.title}
                                     </div>
                                     <div className="text-[10px] text-slate-400 flex items-center gap-2">
@@ -453,7 +453,7 @@ export default function ForgeDashboardPage() {
                               className="block rounded-xl border border-slate-800/80 bg-slate-950/60 hover:border-emerald-500/40 p-2.5 transition"
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-white truncate">
+                                <span className="text-xs font-bold text-white break-words">
                                   {p.code ? `${p.code} • ` : ""}{p.name}
                                 </span>
                                 <span className="text-[10px] font-mono text-emerald-400">
@@ -564,7 +564,7 @@ export default function ForgeDashboardPage() {
                               className="rounded-xl border border-slate-800 bg-slate-950/70 hover:border-slate-700 p-3 space-y-2 transition"
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-white truncate">
+                                <span className="text-xs font-bold text-white break-words">
                                   {p.name}
                                 </span>
                                 <span
@@ -575,7 +575,7 @@ export default function ForgeDashboardPage() {
                                   {PROJECT_STATUS_META[p.status as ForgeProjectStatus]?.label || p.status}
                                 </span>
                               </div>
-                              <p className="text-[11px] text-slate-400 line-clamp-2">
+                              <p className="text-[11px] text-slate-400 break-words">
                                 {p.description || p.objectives || "Proyek engineering aktif."}
                               </p>
                               <div className="space-y-1">
@@ -620,7 +620,7 @@ export default function ForgeDashboardPage() {
                             className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 hover:border-amber-500/30 p-2.5 transition"
                           >
                             <div className="min-w-0">
-                              <div className="text-xs font-semibold text-white truncate">
+                              <div className="text-xs font-semibold text-white break-words">
                                 {idea.title}
                               </div>
                               <div className="text-[10px] text-slate-400">
@@ -662,7 +662,7 @@ export default function ForgeDashboardPage() {
                             key={t.id}
                             className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs"
                           >
-                            <span className="truncate text-slate-200">{t.title}</span>
+                            <span className="break-words text-slate-200">{t.title}</span>
                             <span className="text-[10px] font-mono text-slate-400 shrink-0">
                               {t.dueDate ? new Date(t.dueDate).toLocaleDateString("id-ID") : t.priority}
                             </span>
@@ -697,7 +697,7 @@ export default function ForgeDashboardPage() {
                                 className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2"
                               >
                                 <div className="min-w-0">
-                                  <div className="text-xs font-semibold text-white truncate">
+                                  <div className="text-xs font-semibold text-white break-words">
                                     {m.title}
                                   </div>
                                   <div className="text-[10px] text-slate-400">
@@ -739,7 +739,7 @@ export default function ForgeDashboardPage() {
                             key={ev.id}
                             className="rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2 text-[11px] text-slate-300 flex items-center justify-between gap-2"
                           >
-                            <span className="truncate">{ev.summary}</span>
+                            <span className="break-words">{ev.summary}</span>
                             <span className="text-[10px] font-mono text-slate-500 shrink-0">
                               {new Date(ev.createdAt).toLocaleDateString("id-ID")}
                             </span>

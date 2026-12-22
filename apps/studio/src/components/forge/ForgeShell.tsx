@@ -22,6 +22,7 @@ import {
   LogIn,
   ChevronRight,
   Cpu,
+  ArrowLeft,
 } from "lucide-react";
 
 const AI_CAPABILITIES: Array<{ id: ForgeAiCapability; label: string; hint: string }> = [
@@ -334,7 +335,7 @@ export function ForgeShell({
 
   return (
     <div
-      className={`min-h-screen flex flex-col transition-colors ${
+      className={`min-h-screen overflow-x-hidden flex flex-col transition-colors ${
         isLightSurface
           ? "bg-slate-100 text-slate-900"
           : "bg-slate-950 text-slate-100"
@@ -342,32 +343,46 @@ export function ForgeShell({
     >
       <GooNavbar />
 
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 pb-12 pt-3 space-y-5">
+      <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 pb-12 pt-3 space-y-5">
         {/* Global Navigation Utilities Header (PRD Section 4.3) */}
         <header
-          className={`sticky top-0 md:top-3 z-30 rounded-2xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 backdrop-blur-xl shadow-lg ${
+          className={`sticky top-0 md:top-3 z-30 rounded-2xl border px-3 sm:px-3.5 py-2.5 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 backdrop-blur-xl shadow-lg ${
             isLightSurface
               ? "bg-white/90 border-slate-200 text-slate-900"
               : "bg-slate-900/90 border-slate-800/90 text-slate-100"
           }`}
         >
-          {/* Left: Product Identity + Current Page Title */}
-          <div className="flex items-center gap-3 min-w-0">
+          {/* Left: Back Button + Product Identity + Current Page Title */}
+          <div className="flex items-start sm:items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => router.back()}
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border text-xs font-semibold shrink-0 transition cursor-pointer ${
+                isLightSurface
+                  ? "bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200"
+                  : "bg-slate-950/80 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700"
+              }`}
+              title="Kembali ke halaman sebelumnya"
+              aria-label="Kembali"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Back</span>
+            </button>
             <Link
               href="/forge"
-              className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-orange-500/15 border border-orange-500/30 text-orange-400 text-xs font-bold shrink-0"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-orange-500/15 border border-orange-500/30 text-orange-400 text-xs font-bold shrink-0"
             >
               <span>⚒️</span>
               <span>GooForge</span>
             </Link>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               {title && (
-                <h1 className="text-sm sm:text-base font-bold tracking-tight truncate">
+                <h1 className="text-sm sm:text-base font-bold tracking-tight break-words leading-snug">
                   {title}
                 </h1>
               )}
               {subtitle && (
-                <p className="text-[11px] text-slate-400 truncate hidden sm:block">
+                <p className="text-[11px] text-slate-400 break-words leading-snug hidden sm:block">
                   {subtitle}
                 </p>
               )}
@@ -375,7 +390,7 @@ export function ForgeShell({
           </div>
 
           {/* Center / Right Utilities */}
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-start md:justify-end">
             {/* Global Search */}
             <button
               type="button"
@@ -467,7 +482,7 @@ export function ForgeShell({
               {notifOpen && (
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setNotifOpen(false)} />
-                  <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl p-3 z-40 space-y-2">
+                  <div className="absolute right-0 mt-2 w-[min(20rem,calc(100vw-2rem))] rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl p-3 z-40 space-y-2">
                     <div className="flex items-center justify-between pb-2 border-b border-slate-800">
                       <span className="text-xs font-bold text-white">Notifikasi GooForge</span>
                       {unreadNotifs.length > 0 && (
