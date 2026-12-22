@@ -3,6 +3,7 @@ import { db, schema } from "@gooos/db";
 import { and, eq } from "drizzle-orm";
 import crypto from "crypto";
 import { resolveForgeWriteContext } from "@/lib/forge/auth-context";
+import { generateNextProjectCode } from "@/lib/forge/progress";
 import { PROJECT_TEMPLATE_META, ForgeProjectTemplate } from "@/lib/forge/types";
 import { recordForgeAudit } from "@/lib/forge/audit";
 
@@ -39,12 +40,7 @@ export async function POST(
     const projectId = `proj_${crypto.randomUUID().slice(0, 10)}`;
     const now = new Date();
 
-    const existingProjects = await db
-      .select({ id: schema.forgeProjects.id })
-      .from(schema.forgeProjects)
-      .where(eq(schema.forgeProjects.workspaceId, ctx.workspaceId));
-
-    const code = `GF-${String(existingProjects.length + 1).padStart(3, "0")}`;
+    const code = await generateNextProjectCode(ctx.workspaceId);
 
     const carriedDescription =
       body.includeDescription !== false

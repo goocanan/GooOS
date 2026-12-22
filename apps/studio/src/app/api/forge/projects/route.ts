@@ -6,6 +6,7 @@ import { resolveForgeReadContext, resolveForgeWriteContext } from "@/lib/forge/a
 import { buildStarterSeedForWorkspace } from "@/lib/forge/demo-data";
 import { ForgeProjectTemplate, PROJECT_TEMPLATE_META } from "@/lib/forge/types";
 import { recordForgeAudit } from "@/lib/forge/audit";
+import { generateNextProjectCode } from "@/lib/forge/progress";
 
 export const dynamic = "force-dynamic";
 
@@ -44,13 +45,8 @@ export async function POST(req: NextRequest) {
 
     const template = (body.template || "custom") as ForgeProjectTemplate;
     const templateMeta = PROJECT_TEMPLATE_META[template] || PROJECT_TEMPLATE_META.custom;
-    const existing = await db
-      .select({ id: schema.forgeProjects.id })
-      .from(schema.forgeProjects)
-      .where(eq(schema.forgeProjects.workspaceId, ctx.workspaceId));
-
     const projectId = `proj_${crypto.randomUUID().slice(0, 10)}`;
-    const code = body.code || `GF-${String(existing.length + 1).padStart(3, "0")}`;
+    const code = body.code || (await generateNextProjectCode(ctx.workspaceId));
     const now = new Date();
 
     const [created] = await db

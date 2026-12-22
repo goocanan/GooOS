@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserAccess, isAnonymous, UserAccessInfo } from "@/lib/access-guard";
 import { blockIfDemo } from "@/lib/demo-guard";
-import { ensureForgeWorkspaceSeeded, ensureForgeTables } from "./ensure-forge-tables";
+import { ensureForgeTables } from "./ensure-forge-tables";
 
 export interface ForgeApiContext {
   access: UserAccessInfo;
@@ -50,8 +50,6 @@ export async function resolveForgeReadContext(
   const workspaceId = access.workspaceId;
   const userId = access.userId!;
 
-  await ensureForgeWorkspaceSeeded(workspaceId, userId);
-
   return {
     access,
     workspaceId,
@@ -99,7 +97,6 @@ export async function resolveForgeWriteContext(
 
   const workspaceId = access.workspaceId;
   const userId = access.userId!;
-  await ensureForgeWorkspaceSeeded(workspaceId, userId);
 
   return {
     ctx: {

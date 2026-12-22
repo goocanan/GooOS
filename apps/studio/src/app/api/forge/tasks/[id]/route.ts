@@ -126,7 +126,8 @@ export async function PATCH(
           .update(schema.forgeProjects)
           .set({
             nextActionTaskId: null,
-            nextActionText: "Pilih Next Action berikutnya untuk proyek ini",
+            nextActionText: null,
+            updatedAt: new Date(),
           })
           .where(eq(schema.forgeProjects.id, targetProjectId));
       }
@@ -174,6 +175,16 @@ export async function DELETE(
 
     await db.delete(schema.forgeTasks).where(eq(schema.forgeTasks.id, id));
     if (existing.projectId) {
+      if (existing.isNextAction) {
+        await db
+          .update(schema.forgeProjects)
+          .set({
+            nextActionTaskId: null,
+            nextActionText: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.forgeProjects.id, existing.projectId));
+      }
       await recalculateProjectProgress(ctx.workspaceId, existing.projectId);
     }
 
