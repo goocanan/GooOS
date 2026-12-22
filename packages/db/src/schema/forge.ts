@@ -345,6 +345,8 @@ export const forgeBomItems = pgTable(
     currency: varchar("currency", { length: 10 }).default("IDR").notNull(),
     substitutionComponentId: text("substitution_component_id"),
     stockStatus: varchar("stock_status", { length: 32 }).default("manual_estimate").notNull(), // gooflow_synced|manual_estimate|to_buy
+    storeLink: text("store_link"),
+    priceCheckedDate: varchar("price_checked_date", { length: 32 }),
     notes: text("notes"),
     sortOrder: integer("sort_order").default(0).notNull(),
     createdBy: text("created_by").notNull(),

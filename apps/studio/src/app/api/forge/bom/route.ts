@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId");
 
-    let rows = ctx.isDemo
+    let rows: any[] = ctx.isDemo
       ? buildStarterSeedForWorkspace("ws_demo", "demo_user").bomItems
       : await db
           .select()
@@ -87,6 +87,8 @@ export async function POST(req: NextRequest) {
         currency: body.currency || "IDR",
         substitutionComponentId: body.substitutionComponentId || null,
         stockStatus: body.stockStatus || "manual_estimate",
+        storeLink: body.storeLink || null,
+        priceCheckedDate: body.priceCheckedDate || null,
         notes: body.notes || null,
         sortOrder: Number(body.sortOrder) || 0,
         createdBy: ctx.userId,

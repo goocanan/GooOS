@@ -31,6 +31,8 @@ export async function PATCH(
       "currency",
       "substitutionComponentId",
       "stockStatus",
+      "storeLink",
+      "priceCheckedDate",
       "notes",
       "sortOrder",
     ];

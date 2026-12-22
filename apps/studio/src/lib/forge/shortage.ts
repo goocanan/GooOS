@@ -12,6 +12,8 @@ export interface ShortageItem {
   shortage: number | null;
   estimatedCost: number;
   projectList: string[];
+  storeLink: string | null;
+  priceCheckedDate: string | null;
 }
 
 export interface ShortageResult {
@@ -32,6 +34,8 @@ export function calculateHarusDibeli(params: {
     requiredQty?: number | string | null;
     estimatedUnitPrice?: number | string | null;
     stockStatus?: string | null;
+    storeLink?: string | null;
+    priceCheckedDate?: string | null;
   }>;
   components: Array<{
     id: string;
@@ -60,6 +64,8 @@ export function calculateHarusDibeli(params: {
       stockQty: number | null;
       isBelumPunya: boolean;
       projectCodes: Set<string>;
+      storeLink: string | null;
+      priceCheckedDate: string | null;
     }
   >();
 
@@ -98,6 +104,8 @@ export function calculateHarusDibeli(params: {
       existing.requiredQty += itemQty;
       if (existing.unitPrice === 0 && itemPrice > 0) existing.unitPrice = itemPrice;
       existing.projectCodes.add(proj.code || proj.name || proj.id);
+      if (!existing.storeLink && item.storeLink) existing.storeLink = item.storeLink;
+      if (!existing.priceCheckedDate && item.priceCheckedDate) existing.priceCheckedDate = item.priceCheckedDate;
     } else {
       grouped.set(key, {
         key,
@@ -109,6 +117,8 @@ export function calculateHarusDibeli(params: {
         stockQty: hasKnownStock ? Number(rawStock) : null,
         isBelumPunya,
         projectCodes: new Set([proj.code || proj.name || proj.id]),
+        storeLink: item.storeLink || null,
+        priceCheckedDate: item.priceCheckedDate || null,
       });
     }
   }
@@ -130,6 +140,8 @@ export function calculateHarusDibeli(params: {
           shortage: entry.requiredQty,
           estimatedCost: entry.requiredQty * entry.unitPrice,
           projectList: Array.from(entry.projectCodes),
+          storeLink: entry.storeLink,
+          priceCheckedDate: entry.priceCheckedDate,
         };
       }
 
@@ -154,6 +166,8 @@ export function calculateHarusDibeli(params: {
         shortage,
         estimatedCost,
         projectList: Array.from(entry.projectCodes),
+        storeLink: entry.storeLink,
+        priceCheckedDate: entry.priceCheckedDate,
       };
     })
     .filter(

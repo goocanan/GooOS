@@ -233,7 +233,9 @@ export default function ForgeBomPage() {
           Number(bomEstPrice) > 0 ? Number(bomEstPrice) : comp?.estimatedPrice || 0,
         actualUnitPrice:
           Number(bomEstPrice) > 0 ? Number(bomEstPrice) : comp?.estimatedPrice || 0,
-        stockStatus: comp?.stockSource === "gooflow" ? "gooflow_synced" : "manual_estimate",
+        stockStatus: comp?.stockSource === "gooflow" ? "gooflow_synced" : "belum_punya",
+        storeLink: !bomComponentId && bomStoreLink.trim() ? bomStoreLink.trim() : null,
+        priceCheckedDate: !bomComponentId && bomPriceCheckedDate ? bomPriceCheckedDate : null,
         notes: bomNotes.trim() || null,
       }),
     });
@@ -242,6 +244,9 @@ export default function ForgeBomPage() {
       setBomModalOpen(false);
       setBomCustomName("");
       setBomComponentId("");
+      setBomStoreLink("");
+      setBomPriceCheckedDate("");
+      setBomNotes("");
       showToast("Item BOM ditambahkan.");
       await refresh();
     }
@@ -380,29 +385,57 @@ export default function ForgeBomPage() {
                 </button>
               </div>
             ) : (
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                  belum punya
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLinkingBomId(b.id);
-                    openGooFlowPicker();
-                  }}
-                  className="text-[10px] px-1.5 py-0.5 rounded bg-orange-600/20 hover:bg-orange-600/30 text-orange-300 border border-orange-500/30 cursor-pointer"
-                >
-                  Hubungkan
-                </button>
-                {b.componentId && (
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                    belum punya
+                  </span>
                   <button
                     type="button"
-                    onClick={() => handleUnlinkBomLine(b.id)}
-                    className="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 cursor-pointer"
+                    onClick={() => {
+                      setLinkingBomId(b.id);
+                      openGooFlowPicker();
+                    }}
+                    className="text-[10px] px-1.5 py-0.5 rounded bg-orange-600/20 hover:bg-orange-600/30 text-orange-300 border border-orange-500/30 cursor-pointer"
                   >
-                    Lepas
+                    Hubungkan
                   </button>
-                )}
+                  {b.componentId && (
+                    <button
+                      type="button"
+                      onClick={() => handleUnlinkBomLine(b.id)}
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 cursor-pointer"
+                    >
+                      Lepas
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 flex-wrap">
+                  <input
+                    type="url"
+                    defaultValue={b.storeLink || ""}
+                    placeholder="Link toko..."
+                    onBlur={(e) => {
+                      const val = e.target.value.trim() || null;
+                      if (val !== (b.storeLink || null)) {
+                        handlePatchBomItem(b.id, { storeLink: val });
+                      }
+                    }}
+                    className="w-28 rounded bg-slate-950 border border-slate-800 px-1.5 py-0.5 text-[10px] text-sky-300 placeholder:text-slate-600"
+                  />
+                  <input
+                    type="date"
+                    defaultValue={b.priceCheckedDate || ""}
+                    title="Tanggal cek harga"
+                    onBlur={(e) => {
+                      const val = e.target.value || null;
+                      if (val !== (b.priceCheckedDate || null)) {
+                        handlePatchBomItem(b.id, { priceCheckedDate: val });
+                      }
+                    }}
+                    className="rounded bg-slate-950 border border-slate-800 px-1 py-0.5 text-[10px] text-slate-300"
+                  />
+                </div>
               </div>
             )}
           </td>
@@ -502,7 +535,10 @@ export default function ForgeBomPage() {
             </button>
             <button
               type="button"
-              onClick={openGooFlowPicker}
+              onClick={() => {
+                setLinkingBomId(null);
+                openGooFlowPicker();
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
             >
               <span>Lookup GooFlow Assets</span>
@@ -565,7 +601,27 @@ export default function ForgeBomPage() {
                   ) : (
                     toBuyList.map((item) => (
                       <tr key={item.key} className="hover:bg-slate-800/30">
-                        <td className="py-3 px-4 font-semibold text-white">{item.name}</td>
+                        <td className="py-3 px-4 font-semibold text-white">
+                          <div>{item.name}</div>
+                          {(item.storeLink || item.priceCheckedDate) && (
+                            <div className="text-[10px] font-normal text-slate-400 flex items-center gap-2 mt-0.5">
+                              {item.storeLink && (
+                                <a
+                                  href={item.storeLink}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-sky-400 hover:underline inline-flex items-center gap-0.5"
+                                >
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                  Link toko
+                                </a>
+                              )}
+                              {item.priceCheckedDate && (
+                                <span>Cek harga: {item.priceCheckedDate}</span>
+                              )}
+                            </div>
+                          )}
+                        </td>
                         <td className="py-3 px-4 text-slate-400">
                           {item.projectList.join(", ")}
                         </td>
@@ -899,7 +955,14 @@ export default function ForgeBomPage() {
                   Pilih aset atau filamen dari GooFlow untuk ditautkan ke Component Catalog GooForge.
                 </p>
               </div>
-              <button type="button" onClick={() => setGooflowLookupOpen(false)} className="text-slate-400">
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkingBomId(null);
+                  setGooflowLookupOpen(false);
+                }}
+                className="text-slate-400"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
