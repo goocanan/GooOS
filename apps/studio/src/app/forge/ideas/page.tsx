@@ -743,12 +743,12 @@ export default function ForgeIdeasPage() {
 
                     {/* Features & Risks */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                      <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
                         <div className="text-[11px] font-bold text-slate-200">Fitur Utama</div>
                         <div className="space-y-1">
                           {editForm.features.map((f: string, idx: number) => (
-                            <div key={idx} className="flex items-center justify-between text-xs text-slate-300">
-                              <span>• {f}</span>
+                            <div key={idx} className="flex items-start justify-between gap-2 text-xs text-slate-300 min-w-0">
+                              <span className="break-words min-w-0">• {f}</span>
                               <button
                                 type="button"
                                 onClick={() =>
@@ -757,20 +757,20 @@ export default function ForgeIdeasPage() {
                                     features: editForm.features.filter((_: any, i: number) => i !== idx),
                                   })
                                 }
-                                className="text-slate-500 hover:text-rose-400"
+                                className="text-slate-500 hover:text-rose-400 shrink-0"
                               >
                                 <X className="w-3 h-3" />
                               </button>
                             </div>
                           ))}
                         </div>
-                        <div className="flex gap-1.5">
+                        <div className="flex gap-1.5 min-w-0">
                           <input
                             type="text"
                             value={newFeature}
                             onChange={(e) => setNewFeature(e.target.value)}
                             placeholder="Tambah fitur..."
-                            className="flex-1 rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white"
+                            className="flex-1 w-full min-w-0 rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white"
                           />
                           <button
                             type="button"
@@ -782,19 +782,19 @@ export default function ForgeIdeasPage() {
                               });
                               setNewFeature("");
                             }}
-                            className="px-2 py-1 rounded-lg bg-slate-800 text-xs text-white"
+                            className="px-2 py-1 rounded-lg bg-slate-800 text-xs text-white shrink-0"
                           >
                             +
                           </button>
                         </div>
                       </div>
 
-                      <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                      <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
                         <div className="text-[11px] font-bold text-rose-300">Identifikasi Risiko</div>
                         <div className="space-y-1">
                           {editForm.risks.map((r: string, idx: number) => (
-                            <div key={idx} className="flex items-center justify-between text-xs text-slate-300">
-                              <span>! {r}</span>
+                            <div key={idx} className="flex items-start justify-between gap-2 text-xs text-slate-300 min-w-0">
+                              <span className="break-words min-w-0">! {r}</span>
                               <button
                                 type="button"
                                 onClick={() =>
@@ -803,20 +803,20 @@ export default function ForgeIdeasPage() {
                                     risks: editForm.risks.filter((_: any, i: number) => i !== idx),
                                   })
                                 }
-                                className="text-slate-500 hover:text-rose-400"
+                                className="text-slate-500 hover:text-rose-400 shrink-0"
                               >
                                 <X className="w-3 h-3" />
                               </button>
                             </div>
                           ))}
                         </div>
-                        <div className="flex gap-1.5">
+                        <div className="flex gap-1.5 min-w-0">
                           <input
                             type="text"
                             value={newRisk}
                             onChange={(e) => setNewRisk(e.target.value)}
                             placeholder="Tambah risiko teknis..."
-                            className="flex-1 rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white"
+                            className="flex-1 w-full min-w-0 rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white"
                           />
                           <button
                             type="button"
@@ -828,7 +828,7 @@ export default function ForgeIdeasPage() {
                               });
                               setNewRisk("");
                             }}
-                            className="px-2 py-1 rounded-lg bg-slate-800 text-xs text-white"
+                            className="px-2 py-1 rounded-lg bg-slate-800 text-xs text-white shrink-0"
                           >
                             +
                           </button>
@@ -837,13 +837,13 @@ export default function ForgeIdeasPage() {
                     </div>
 
                     {/* References & Idea Relationships */}
-                    <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                    <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
                       <div className="text-[11px] font-bold text-slate-200">
                         Referensi & Link
                       </div>
                       {editForm.referencesList.map((ref: any, idx: number) => (
-                        <div key={idx} className="flex items-center justify-between text-xs text-sky-300">
-                          <a href={ref.url} target="_blank" rel="noreferrer" className="hover:underline truncate">
+                        <div key={idx} className="flex items-start justify-between gap-2 text-xs text-sky-300 min-w-0">
+                          <a href={ref.url} target="_blank" rel="noreferrer" className="hover:underline break-all min-w-0">
                             {ref.title} — {ref.url}
                           </a>
                           <button
@@ -854,26 +854,26 @@ export default function ForgeIdeasPage() {
                                 referencesList: editForm.referencesList.filter((_: any, i: number) => i !== idx),
                               })
                             }
-                            className="text-slate-500 hover:text-rose-400"
+                            className="text-slate-500 hover:text-rose-400 shrink-0"
                           >
                             <X className="w-3 h-3" />
                           </button>
                         </div>
                       ))}
-                      <div className="flex flex-col sm:flex-row gap-1.5">
+                      <div className="flex flex-col sm:flex-row gap-1.5 min-w-0">
                         <input
                           type="text"
                           value={newRefTitle}
                           onChange={(e) => setNewRefTitle(e.target.value)}
                           placeholder="Judul referensi"
-                          className="flex-1 rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white"
+                          className="flex-1 w-full min-w-0 rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white"
                         />
                         <input
                           type="text"
                           value={newRefUrl}
                           onChange={(e) => setNewRefUrl(e.target.value)}
                           placeholder="https://..."
-                          className="flex-1 rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white"
+                          className="flex-1 w-full min-w-0 rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white"
                         />
                         <button
                           type="button"
@@ -889,7 +889,7 @@ export default function ForgeIdeasPage() {
                             setNewRefTitle("");
                             setNewRefUrl("");
                           }}
-                          className="px-3 py-1 rounded-lg bg-slate-800 text-xs text-white"
+                          className="px-3 py-1 rounded-lg bg-slate-800 text-xs text-white shrink-0"
                         >
                           Tambah Ref
                         </button>
