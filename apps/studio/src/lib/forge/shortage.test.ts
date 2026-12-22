@@ -11,7 +11,9 @@ test("need 4 / stock 10 -> not listed", () => {
     bomItems: [
       { id: "b1", projectId: "p1", componentId: "c1", itemType: "component", unit: "pcs", requiredQty: 4, estimatedUnitPrice: 10000 },
     ],
-    components: [{ id: "c1", name: "ESP32", unit: "pcs", manualStockQty: 10, estimatedPrice: 10000 }],
+    components: [
+      { id: "c1", name: "ESP32", unit: "pcs", manualStockQty: 10, estimatedPrice: 10000, externalApp: "GooFlow", externalId: "gf_1" },
+    ],
   });
   assert.equal(result.items.length, 0);
   assert.equal(result.shortageTotalCost, 0);
@@ -24,7 +26,9 @@ test("need 4 / stock 1 -> shortage 3", () => {
     bomItems: [
       { id: "b1", projectId: "p1", componentId: "c1", itemType: "component", unit: "pcs", requiredQty: 4, estimatedUnitPrice: 10000 },
     ],
-    components: [{ id: "c1", name: "ESP32", unit: "pcs", manualStockQty: 1, estimatedPrice: 10000 }],
+    components: [
+      { id: "c1", name: "ESP32", unit: "pcs", manualStockQty: 1, estimatedPrice: 10000, externalApp: "GooFlow", externalId: "gf_1" },
+    ],
   });
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0]!.status, "kurang");
@@ -42,7 +46,9 @@ test("need 4 / stock 0 -> shortage 4", () => {
     bomItems: [
       { id: "b1", projectId: "p1", componentId: "c1", itemType: "component", unit: "pcs", requiredQty: 4, estimatedUnitPrice: 10000 },
     ],
-    components: [{ id: "c1", name: "ESP32", unit: "pcs", manualStockQty: 0, estimatedPrice: 10000 }],
+    components: [
+      { id: "c1", name: "ESP32", unit: "pcs", manualStockQty: 0, estimatedPrice: 10000, externalApp: "GooFlow", externalId: "gf_1" },
+    ],
   });
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0]!.status, "kurang");
@@ -60,7 +66,9 @@ test("need 4 / linked GooFlow stock unknown -> cek stok (separate total)", () =>
     bomItems: [
       { id: "b1", projectId: "p1", componentId: "c1", itemType: "component", unit: "pcs", requiredQty: 4, estimatedUnitPrice: 10000 },
     ],
-    components: [{ id: "c1", name: "ESP32", unit: "pcs", manualStockQty: null, estimatedPrice: 10000 }],
+    components: [
+      { id: "c1", name: "ESP32", unit: "pcs", manualStockQty: null, estimatedPrice: 10000, externalApp: "GooFlow", externalId: "gf_1" },
+    ],
   });
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0]!.status, "cek_stok");
@@ -87,5 +95,26 @@ test("belum punya (no componentId) -> full required qty, NOT cek stok", () => {
   assert.equal(result.items[0]!.shortage, 4);
   assert.equal(result.items[0]!.estimatedCost, 100000);
   assert.equal(result.shortageTotalCost, 100000);
+  assert.equal(result.unknownTotalCost, 0);
+});
+
+test("unlinked component with old manual stock -> belum punya and ignores manual stock", () => {
+  const result = calculateHarusDibeli({
+    projects,
+    bomItems: [
+      { id: "b1", projectId: "p1", componentId: "c_manual", itemType: "component", unit: "pcs", requiredQty: 4, estimatedUnitPrice: 15000 },
+    ],
+    components: [
+      { id: "c_manual", name: "Old Manual Part", unit: "pcs", manualStockQty: 50, estimatedPrice: 15000, stockSource: "manual", externalApp: null, externalId: null },
+    ],
+  });
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0]!.status, "belum_punya");
+  assert.equal(result.items[0]!.isBelumPunya, true);
+  assert.equal(result.items[0]!.isUnknownStock, false);
+  assert.equal(result.items[0]!.stockQty, null);
+  assert.equal(result.items[0]!.shortage, 4);
+  assert.equal(result.items[0]!.estimatedCost, 60000);
+  assert.equal(result.shortageTotalCost, 60000);
   assert.equal(result.unknownTotalCost, 0);
 });

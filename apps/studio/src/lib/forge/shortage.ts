@@ -39,6 +39,9 @@ export function calculateHarusDibeli(params: {
     unit?: string | null;
     manualStockQty?: number | string | null;
     estimatedPrice?: number | string | null;
+    stockSource?: string | null;
+    externalApp?: string | null;
+    externalId?: string | null;
   }>;
 }): ShortageResult {
   const compMap = new Map(params.components.map((c) => [c.id, c]));
@@ -65,15 +68,18 @@ export function calculateHarusDibeli(params: {
     const proj = activeProjectMap.get(item.projectId);
     if (!proj) continue;
 
-    const isBelumPunya = !item.componentId;
     const comp = item.componentId ? compMap.get(item.componentId) : null;
+    const isLinkedToGooFlow = Boolean(
+      comp && comp.externalApp === "GooFlow" && comp.externalId
+    );
+    const isBelumPunya = !item.componentId || !isLinkedToGooFlow;
     const unit = String(item.unit || comp?.unit || "pcs").trim().toLowerCase();
     const compKey = item.componentId
       ? `comp:${item.componentId}`
       : `belum_punya:${String(item.customName || item.id).trim().toLowerCase()}`;
     const key = `${compKey}::${unit}`;
 
-    const rawStock = comp?.manualStockQty;
+    const rawStock = isLinkedToGooFlow ? comp?.manualStockQty : null;
     const compUnit = String(comp?.unit || unit).trim().toLowerCase();
     const hasKnownStock =
       !isBelumPunya &&

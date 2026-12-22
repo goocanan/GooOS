@@ -36,20 +36,12 @@ export default function ForgeBomPage() {
   const [bomQty, setBomQty] = useState("1");
   const [bomUnit, setBomUnit] = useState("pcs");
   const [bomEstPrice, setBomEstPrice] = useState("0");
+  const [bomStoreLink, setBomStoreLink] = useState("");
+  const [bomPriceCheckedDate, setBomPriceCheckedDate] = useState("");
   const [bomNotes, setBomNotes] = useState("");
 
-  // Add Component
-  const [compModalOpen, setCompModalOpen] = useState(false);
-  const [compName, setCompName] = useState("");
-  const [compCat, setCompCat] = useState(COMPONENT_CATEGORIES[0]);
-  const [compMfr, setCompMfr] = useState("");
-  const [compPn, setCompPn] = useState("");
-  const [compUnit, setCompUnit] = useState("pcs");
-  const [compPrice, setCompPrice] = useState("0");
-  const [compStock, setCompStock] = useState("");
-  const [compSupplier, setCompSupplier] = useState("");
-  const [compDatasheet, setCompDatasheet] = useState("");
   const [compSearch, setCompSearch] = useState("");
+  const [linkingBomId, setLinkingBomId] = useState<string | null>(null);
 
   // GooFlow Lookup Modal
   const [gooflowLookupOpen, setGooflowLookupOpen] = useState(false);
@@ -61,10 +53,6 @@ export default function ForgeBomPage() {
     else if (!selectedProjectId && data.projects.length > 0)
       setSelectedProjectId(data.projects[0].id);
 
-    if (searchParams.get("new") === "1") {
-      setTab("catalog");
-      setCompModalOpen(true);
-    }
     if (searchParams.get("component")) {
       setTab("catalog");
     }
@@ -197,13 +185,33 @@ export default function ForgeBomPage() {
     });
     const json = await res.json();
     if (json.success) {
-      showToast(
-        json.reused
-          ? `'${gfItem.name}' sudah terhubung — menggunakan komponen yang ada.`
-          : `'${gfItem.name}' di-link dari GooFlow!`
-      );
+      if (linkingBomId) {
+        await handlePatchBomItem(linkingBomId, {
+          componentId: json.data.id,
+          unit: gfItem.unit,
+          estimatedUnitPrice: gfItem.unitPrice,
+          stockStatus: "gooflow",
+        });
+        setLinkingBomId(null);
+        setGooflowLookupOpen(false);
+        showToast(`Baris BOM dihubungkan ke '${gfItem.name}'!`);
+      } else {
+        showToast(
+          json.reused
+            ? `'${gfItem.name}' sudah terhubung — menggunakan komponen yang ada.`
+            : `'${gfItem.name}' di-link dari GooFlow!`
+        );
+      }
       await refresh();
     }
+  };
+
+  const handleUnlinkBomLine = async (bomId: string) => {
+    await handlePatchBomItem(bomId, {
+      componentId: null,
+      stockStatus: "belum_punya",
+    });
+    showToast("Link GooFlow pada baris BOM dilepas.");
   };
 
   const handleCreateBomItem = async (e: React.FormEvent) => {
@@ -248,35 +256,6 @@ export default function ForgeBomPage() {
     const json = await res.json();
     if (json.success) {
       showToast("BOM diperbarui.");
-      await refresh();
-    }
-  };
-
-  const handleCreateComponent = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!compName.trim()) return;
-    const res = await fetch("/api/forge/components", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: compName.trim(),
-        category: compCat,
-        manufacturer: compMfr.trim() || null,
-        partNumber: compPn.trim() || null,
-        unit: compUnit,
-        estimatedPrice: Number(compPrice) || 0,
-        manualStockQty: compStock === "" ? null : Number(compStock),
-        preferredSupplier: compSupplier.trim() || null,
-        datasheetUrl: compDatasheet.trim() || null,
-      }),
-    });
-    const json = await res.json();
-    if (json.success) {
-      setCompModalOpen(false);
-      setCompName("");
-      setCompMfr("");
-      setCompPn("");
-      showToast("Komponen ditambahkan ke Catalog.");
       await refresh();
     }
   };
@@ -374,20 +353,57 @@ export default function ForgeBomPage() {
             </div>
           </td>
           <td className="py-2.5 px-2">
-            {comp ? (
-              comp.stockSource === "gooflow" ? (
+            {isContainer ? (
+              <span className="text-[10px] text-slate-500">Group</span>
+            ) : comp && comp.externalApp === "GooFlow" && comp.externalId ? (
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                   <CheckCircle2 className="w-3 h-3" />
-                  GooFlow: {comp.manualStockQty ?? "?"} {comp.unit}
+                  GooFlow: {comp.manualStockQty ?? "cek stok"} {comp.unit}
                 </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                  <AlertTriangle className="w-3 h-3" />
-                  Manual Est ({comp.manualStockQty ?? "N/A"})
-                </span>
-              )
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLinkingBomId(b.id);
+                    openGooFlowPicker();
+                  }}
+                  className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                >
+                  Hubungkan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleUnlinkBomLine(b.id)}
+                  className="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 cursor-pointer"
+                >
+                  Lepas
+                </button>
+              </div>
             ) : (
-              <span className="text-[10px] text-slate-500">Group</span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                  belum punya
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLinkingBomId(b.id);
+                    openGooFlowPicker();
+                  }}
+                  className="text-[10px] px-1.5 py-0.5 rounded bg-orange-600/20 hover:bg-orange-600/30 text-orange-300 border border-orange-500/30 cursor-pointer"
+                >
+                  Hubungkan
+                </button>
+                {b.componentId && (
+                  <button
+                    type="button"
+                    onClick={() => handleUnlinkBomLine(b.id)}
+                    className="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 cursor-pointer"
+                  >
+                    Lepas
+                  </button>
+                )}
+              </div>
             )}
           </td>
           <td className="py-2.5 px-2 font-mono text-right">
@@ -680,14 +696,6 @@ export default function ForgeBomPage() {
                 placeholder="Cari komponen, part number, atau kategori..."
                 className="w-full sm:w-80 rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-white"
               />
-              <button
-                type="button"
-                onClick={() => setCompModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Komponen Baru</span>
-              </button>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -838,6 +846,24 @@ export default function ForgeBomPage() {
                   />
                 </div>
               )}
+              {bomItemType === "component" && !bomComponentId && (
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="url"
+                    value={bomStoreLink}
+                    onChange={(e) => setBomStoreLink(e.target.value)}
+                    placeholder="Link Toko (opsional)"
+                    className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
+                  />
+                  <input
+                    type="date"
+                    value={bomPriceCheckedDate}
+                    onChange={(e) => setBomPriceCheckedDate(e.target.value)}
+                    title="Tanggal cek harga"
+                    className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              )}
               <input
                 type="text"
                 value={bomNotes}
@@ -855,104 +881,6 @@ export default function ForgeBomPage() {
                 </button>
                 <button type="submit" className="px-4 py-2 rounded-xl bg-orange-600 text-white text-xs font-bold">
                   Simpan BOM
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Add Component Modal */}
-      {compModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-white">Tambah Komponen Baru</h2>
-              <button type="button" onClick={() => setCompModalOpen(false)} className="text-slate-400">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateComponent} className="space-y-3">
-              <input
-                required
-                type="text"
-                value={compName}
-                onChange={(e) => setCompName(e.target.value)}
-                placeholder="Nama komponen"
-                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
-              />
-              <select
-                value={compCat}
-                onChange={(e) => setCompCat(e.target.value)}
-                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
-              >
-                {COMPONENT_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={compMfr}
-                  onChange={(e) => setCompMfr(e.target.value)}
-                  placeholder="Manufacturer"
-                  className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
-                />
-                <input
-                  type="text"
-                  value={compPn}
-                  onChange={(e) => setCompPn(e.target.value)}
-                  placeholder="Part Number"
-                  className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <input
-                  type="number"
-                  value={compPrice}
-                  onChange={(e) => setCompPrice(e.target.value)}
-                  placeholder="Est Harga"
-                  className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
-                />
-                <input
-                  type="text"
-                  value={compUnit}
-                  onChange={(e) => setCompUnit(e.target.value)}
-                  placeholder="Unit (pcs/gram)"
-                  className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
-                />
-                <input
-                  type="number"
-                  value={compStock}
-                  onChange={(e) => setCompStock(e.target.value)}
-                  placeholder="Est Stok"
-                  className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <input
-                type="text"
-                value={compSupplier}
-                onChange={(e) => setCompSupplier(e.target.value)}
-                placeholder="Preferred Supplier"
-                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
-              />
-              <input
-                type="text"
-                value={compDatasheet}
-                onChange={(e) => setCompDatasheet(e.target.value)}
-                placeholder="Datasheet URL (opsional)"
-                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
-              />
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCompModalOpen(false)}
-                  className="px-3 py-2 rounded-xl bg-slate-800 text-xs text-slate-300"
-                >
-                  Batal
-                </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-orange-600 text-white text-xs font-bold">
-                  Simpan Komponen
                 </button>
               </div>
             </form>
