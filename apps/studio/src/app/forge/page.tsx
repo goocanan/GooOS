@@ -269,7 +269,7 @@ export default function ForgeDashboardPage() {
             </Link>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
             <button
               type="button"
               onClick={() => setQuickCaptureOpen(true)}
@@ -368,7 +368,7 @@ export default function ForgeDashboardPage() {
                   return (
                     <section
                       key={w.id}
-                      className={`${sizeClass(w.size)} rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
+                      className={`${sizeClass(w.size)} min-w-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -403,7 +403,7 @@ export default function ForgeDashboardPage() {
                                     <div className="text-xs font-semibold text-slate-100 break-words">
                                       {t.title}
                                     </div>
-                                    <div className="text-[10px] text-slate-400 flex items-center gap-2">
+                                    <div className="text-[10px] text-slate-400 flex flex-wrap items-center gap-2">
                                       <span>{proj ? proj.name : "Tanpa Proyek"}</span>
                                       {t.isNextAction && (
                                         <span className="text-orange-400 font-bold">• Next Action</span>
@@ -431,7 +431,7 @@ export default function ForgeDashboardPage() {
                   return (
                     <section
                       key={w.id}
-                      className={`${sizeClass(w.size)} rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
+                      className={`${sizeClass(w.size)} min-w-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -475,7 +475,7 @@ export default function ForgeDashboardPage() {
                   return (
                     <section
                       key={w.id}
-                      className={`${sizeClass(w.size)} rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
+                      className={`${sizeClass(w.size)} min-w-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -542,7 +542,7 @@ export default function ForgeDashboardPage() {
                   return (
                     <section
                       key={w.id}
-                      className={`${sizeClass(w.size)} rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
+                      className={`${sizeClass(w.size)} min-w-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -601,7 +601,7 @@ export default function ForgeDashboardPage() {
                   return (
                     <section
                       key={w.id}
-                      className={`${sizeClass(w.size)} rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
+                      className={`${sizeClass(w.size)} min-w-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -645,7 +645,7 @@ export default function ForgeDashboardPage() {
                   return (
                     <section
                       key={w.id}
-                      className={`${sizeClass(w.size)} rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
+                      className={`${sizeClass(w.size)} min-w-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -660,7 +660,7 @@ export default function ForgeDashboardPage() {
                         {openTasks.slice(0, 5).map((t) => (
                           <div
                             key={t.id}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 text-xs min-w-0"
                           >
                             <span className="break-words text-slate-200">{t.title}</span>
                             <span className="text-[10px] font-mono text-slate-400 shrink-0">
@@ -677,7 +677,7 @@ export default function ForgeDashboardPage() {
                   return (
                     <section
                       key={w.id}
-                      className={`${sizeClass(w.size)} rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
+                      className={`${sizeClass(w.size)} min-w-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -722,7 +722,7 @@ export default function ForgeDashboardPage() {
                   return (
                     <section
                       key={w.id}
-                      className={`${sizeClass(w.size)} rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
+                      className={`${sizeClass(w.size)} min-w-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3`}
                     >
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -737,7 +737,7 @@ export default function ForgeDashboardPage() {
                         {data.auditEvents.slice(0, 5).map((ev) => (
                           <div
                             key={ev.id}
-                            className="rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2 text-[11px] text-slate-300 flex items-center justify-between gap-2"
+                            className="rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2 min-w-0"
                           >
                             <span className="break-words">{ev.summary}</span>
                             <span className="text-[10px] font-mono text-slate-500 shrink-0">
