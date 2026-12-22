@@ -115,6 +115,21 @@ export async function PATCH(
       return NextResponse.json({ success: false, error: "Gagal memperbarui task." }, { status: 500 });
     }
 
+    const movedProject = Boolean(existing.projectId && existing.projectId !== targetProjectId);
+    if (movedProject && existing.projectId) {
+      if (existing.isNextAction) {
+        await db
+          .update(schema.forgeProjects)
+          .set({
+            nextActionTaskId: null,
+            nextActionText: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.forgeProjects.id, existing.projectId));
+      }
+      await recalculateProjectProgress(ctx.workspaceId, existing.projectId);
+    }
+
     if (targetProjectId) {
       // Clear project nextActionTaskId if this task just completed/cancelled
       if (

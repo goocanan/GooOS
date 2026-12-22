@@ -6,7 +6,7 @@ import { resolveForgeReadContext, resolveForgeWriteContext } from "@/lib/forge/a
 import { buildStarterSeedForWorkspace } from "@/lib/forge/demo-data";
 import { ForgeProjectTemplate, PROJECT_TEMPLATE_META } from "@/lib/forge/types";
 import { recordForgeAudit } from "@/lib/forge/audit";
-import { generateNextProjectCode } from "@/lib/forge/progress";
+import { countActiveProjects, generateNextProjectCode, MAX_ACTIVE_PROJECTS } from "@/lib/forge/progress";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +49,17 @@ export async function POST(req: NextRequest) {
     const code = body.code || (await generateNextProjectCode(ctx.workspaceId));
     const now = new Date();
 
+    const requestedStatus = body.status || "planning";
+    let finalStatus = requestedStatus;
+    let statusNotice: string | undefined;
+    if (requestedStatus === "active") {
+      const activeCount = await countActiveProjects(ctx.workspaceId);
+      if (activeCount >= MAX_ACTIVE_PROJECTS) {
+        finalStatus = "planning";
+        statusNotice = `Batas maksimal ${MAX_ACTIVE_PROJECTS} proyek aktif tercapai. Proyek baru disimpan dengan status 'planning'.`;
+      }
+    }
+
     const [created] = await db
       .insert(schema.forgeProjects)
       .values({
@@ -62,7 +73,7 @@ export async function POST(req: NextRequest) {
         description: body.description || null,
         objectives: body.objectives || null,
         scope: body.scope || templateMeta.defaultScope,
-        status: body.status || "planning",
+        status: finalStatus,
         priority: body.priority || "medium",
         template,
         originalIdeaId: body.originalIdeaId || null,
@@ -111,7 +122,10 @@ export async function POST(req: NextRequest) {
       summary: `Membuat proyek baru ${code}: '${name}' (template: ${templateMeta.label})`,
     });
 
-    return NextResponse.json({ success: true, data: created, milestones }, { status: 201 });
+    return NextResponse.json(
+      { success: true, data: created, milestones, ...(statusNotice ? { notice: statusNotice } : {}) },
+      { status: 201 }
+    );
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }

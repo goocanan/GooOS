@@ -22,7 +22,7 @@ export default function ForgeBomPage() {
   const searchParams = useSearchParams();
   const { data, refresh, showToast, setActiveContext, setAiPanelOpen } = useForge();
 
-  const [tab, setTab] = useState<"bom" | "catalog">("bom");
+  const [tab, setTab] = useState<"bom" | "catalog" | "buy">("bom");
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [syncing, setSyncing] = useState(false);
 
@@ -287,6 +287,94 @@ export default function ForgeBomPage() {
     URL.revokeObjectURL(url);
   };
 
+  const toBuyList = useMemo(() => {
+    const activeProjects = data.projects.filter((p) => p.status === "active");
+    const activeProjectMap = new Map(activeProjects.map((p) => [p.id, p]));
+
+    const grouped = new Map<
+      string,
+      {
+        key: string;
+        componentId: string | null;
+        name: string;
+        unit: string;
+        requiredQty: number;
+        unitPrice: number;
+        stockQty: number | null;
+        projectCodes: Set<string>;
+      }
+    >();
+
+    for (const item of data.bomItems) {
+      if (item.itemType !== "component") continue;
+      const proj = activeProjectMap.get(item.projectId);
+      if (!proj) continue;
+
+      const comp = item.componentId ? compMap.get(item.componentId) : null;
+      const unit = String(item.unit || comp?.unit || "pcs").trim().toLowerCase();
+      const compKey = item.componentId
+        ? `comp:${item.componentId}`
+        : `custom:${String(item.customName || item.id).trim().toLowerCase()}`;
+      const key = `${compKey}::${unit}`;
+
+      const rawStock = comp?.externalStockQty;
+      const compUnit = String(comp?.unit || unit).trim().toLowerCase();
+      const hasKnownStock =
+        comp != null &&
+        rawStock !== null &&
+        rawStock !== undefined &&
+        String(rawStock) !== "" &&
+        !Number.isNaN(Number(rawStock)) &&
+        compUnit === unit;
+
+      const existing = grouped.get(key);
+      const itemQty = Number(item.requiredQty || 0);
+      const itemPrice = Number(item.estimatedUnitPrice || comp?.estimatedPrice || 0);
+
+      if (existing) {
+        existing.requiredQty += itemQty;
+        if (existing.unitPrice === 0 && itemPrice > 0) existing.unitPrice = itemPrice;
+        existing.projectCodes.add(proj.code || proj.name);
+      } else {
+        grouped.set(key, {
+          key,
+          componentId: item.componentId || null,
+          name: comp?.name || item.customName || item.id,
+          unit,
+          requiredQty: itemQty,
+          unitPrice: itemPrice,
+          stockQty: hasKnownStock ? Number(rawStock) : null,
+          projectCodes: new Set([proj.code || proj.name]),
+        });
+      }
+    }
+
+    return Array.from(grouped.values())
+      .map((entry) => {
+        const isUnknownStock = entry.stockQty === null;
+        const shortage = isUnknownStock
+          ? null
+          : Math.max(0, entry.requiredQty - entry.stockQty!);
+        const estimatedCost = isUnknownStock
+          ? entry.requiredQty * entry.unitPrice
+          : shortage! * entry.unitPrice;
+        return {
+          ...entry,
+          isUnknownStock,
+          shortage,
+          estimatedCost,
+          projectList: Array.from(entry.projectCodes),
+        };
+      })
+      .filter((entry) => entry.isUnknownStock || (entry.shortage ?? 0) > 0)
+      .sort((a, b) => b.estimatedCost - a.estimatedCost);
+  }, [data.projects, data.bomItems, compMap]);
+
+  const toBuyTotalCost = useMemo(
+    () => toBuyList.reduce((sum, item) => sum + item.estimatedCost, 0),
+    [toBuyList]
+  );
+
   // Group hierarchical BOM
   const rootItems = projectBom.filter((b) => !b.parentBomId);
   const childrenMap = useMemo(() => {
@@ -422,6 +510,16 @@ export default function ForgeBomPage() {
               <Cpu className="w-3.5 h-3.5 inline mr-1" />
               Component Catalog ({data.components.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setTab("buy")}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                tab === "buy" ? "bg-orange-600 text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5 inline mr-1" />
+              Harus Dibeli ({toBuyList.length})
+            </button>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -452,6 +550,78 @@ export default function ForgeBomPage() {
         </div>
 
         {/* PROJECT BOM TAB */}
+        {tab === "buy" && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-sm font-bold text-white">Harus Dibeli (Proyek Aktif)</h2>
+                <p className="text-xs text-slate-400">
+                  Total kebutuhan komponen dari proyek berstatus aktif dikurangi stok sekali per komponen &amp; satuan.
+                </p>
+              </div>
+              <div className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs">
+                <span className="text-slate-400">Total Estimasi Biaya: </span>
+                <span className="font-mono font-bold text-orange-400">
+                  {formatCurrencyIDR(toBuyTotalCost)}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/60 overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 text-slate-400 uppercase tracking-wider text-[10px]">
+                    <th className="py-3 px-4">Komponen</th>
+                    <th className="py-3 px-4">Proyek Aktif</th>
+                    <th className="py-3 px-4 text-right">Dibutuhkan</th>
+                    <th className="py-3 px-4 text-right">Stok</th>
+                    <th className="py-3 px-4 text-right">Kurang</th>
+                    <th className="py-3 px-4 text-right">Estimasi Biaya</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {toBuyList.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 px-4 text-center text-slate-500">
+                        Semua kebutuhan komponen proyek aktif tercukupi.
+                      </td>
+                    </tr>
+                  ) : (
+                    toBuyList.map((item) => (
+                      <tr key={item.key} className="hover:bg-slate-800/30">
+                        <td className="py-3 px-4 font-semibold text-white">{item.name}</td>
+                        <td className="py-3 px-4 text-slate-400">
+                          {item.projectList.join(", ")}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-slate-200">
+                          {item.requiredQty} {item.unit}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono">
+                          {item.isUnknownStock ? (
+                            <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                              cek stok
+                            </span>
+                          ) : (
+                            <span className="text-slate-300">
+                              {item.stockQty} {item.unit}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-bold text-rose-400">
+                          {item.isUnknownStock ? "cek stok" : `${item.shortage} ${item.unit}`}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-white">
+                          {formatCurrencyIDR(item.estimatedCost)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
         {tab === "bom" && (
           <div className="space-y-4">
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 flex flex-wrap items-center justify-between gap-4">

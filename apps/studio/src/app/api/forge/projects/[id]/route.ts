@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import crypto from "crypto";
 import { resolveForgeWriteContext } from "@/lib/forge/auth-context";
 import { recordForgeAudit } from "@/lib/forge/audit";
+import { countActiveProjects, MAX_ACTIVE_PROJECTS } from "@/lib/forge/progress";
 
 export const dynamic = "force-dynamic";
 
@@ -125,6 +126,19 @@ export async function PATCH(
           .set({ isNextAction: true, updatedBy: ctx.userId, updatedAt: new Date() })
           .where(eq(schema.forgeTasks.id, targetTask.id));
         body.nextActionText = targetTask.title;
+      }
+    }
+
+    if (body.status === "active" && existing.status !== "active") {
+      const activeCount = await countActiveProjects(ctx.workspaceId, id);
+      if (activeCount >= MAX_ACTIVE_PROJECTS) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Batas maksimal ${MAX_ACTIVE_PROJECTS} proyek aktif tercapai. Ubah status atau selesaikan salah satu proyek aktif terlebih dahulu.`,
+          },
+          { status: 409 }
+        );
       }
     }
 

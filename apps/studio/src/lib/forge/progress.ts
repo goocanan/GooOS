@@ -36,6 +36,26 @@ export async function recalculateProjectProgress(workspaceId: string, projectId:
     .where(eq(schema.forgeProjects.id, projectId));
 }
 
+export const MAX_ACTIVE_PROJECTS = 2;
+
+export async function countActiveProjects(
+  workspaceId: string,
+  excludeProjectId?: string
+): Promise<number> {
+  const active = await db
+    .select({ id: schema.forgeProjects.id })
+    .from(schema.forgeProjects)
+    .where(
+      and(
+        eq(schema.forgeProjects.workspaceId, workspaceId),
+        eq(schema.forgeProjects.status, "active")
+      )
+    );
+  return excludeProjectId
+    ? active.filter((p) => p.id !== excludeProjectId).length
+    : active.length;
+}
+
 export async function generateNextProjectCode(workspaceId: string): Promise<string> {
   const existing = await db
     .select({ code: schema.forgeProjects.code })

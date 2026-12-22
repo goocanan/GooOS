@@ -3,7 +3,7 @@ import { db, schema } from "@gooos/db";
 import { and, eq } from "drizzle-orm";
 import crypto from "crypto";
 import { resolveForgeWriteContext } from "@/lib/forge/auth-context";
-import { generateNextProjectCode } from "@/lib/forge/progress";
+import { countActiveProjects, generateNextProjectCode, MAX_ACTIVE_PROJECTS } from "@/lib/forge/progress";
 import { PROJECT_TEMPLATE_META, ForgeProjectTemplate } from "@/lib/forge/types";
 import { recordForgeAudit } from "@/lib/forge/audit";
 
@@ -54,6 +54,17 @@ export async function POST(
             .join("\n")
         : "";
 
+    const requestedStatus = body.status || "active";
+    let finalStatus = requestedStatus;
+    let statusNotice: string | undefined;
+    if (requestedStatus === "active") {
+      const activeCount = await countActiveProjects(ctx.workspaceId);
+      if (activeCount >= MAX_ACTIVE_PROJECTS) {
+        finalStatus = "planning";
+        statusNotice = `Batas maksimal ${MAX_ACTIVE_PROJECTS} proyek aktif tercapai. Proyek hasil konversi disimpan dengan status 'planning'.`;
+      }
+    }
+
     const [project] = await db
       .insert(schema.forgeProjects)
       .values({
@@ -67,7 +78,7 @@ export async function POST(
         description: carriedDescription,
         objectives: body.objectives || carriedObjectives || null,
         scope: body.scope || templateMeta.defaultScope,
-        status: body.status || "active",
+        status: finalStatus,
         priority: body.priority || idea.priority || "medium",
         template,
         originalIdeaId: idea.id,
@@ -218,6 +229,7 @@ export async function POST(
     return NextResponse.json(
       {
         success: true,
+        ...(statusNotice ? { notice: statusNotice } : {}),
         data: {
           project: { ...project, nextActionTaskId: initialTaskId },
           idea: updatedIdea,
