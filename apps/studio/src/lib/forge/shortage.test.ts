@@ -27,6 +27,7 @@ test("need 4 / stock 1 -> shortage 3", () => {
     components: [{ id: "c1", name: "ESP32", unit: "pcs", manualStockQty: 1, estimatedPrice: 10000 }],
   });
   assert.equal(result.items.length, 1);
+  assert.equal(result.items[0]!.status, "kurang");
   assert.equal(result.items[0]!.isUnknownStock, false);
   assert.equal(result.items[0]!.stockQty, 1);
   assert.equal(result.items[0]!.shortage, 3);
@@ -44,6 +45,7 @@ test("need 4 / stock 0 -> shortage 4", () => {
     components: [{ id: "c1", name: "ESP32", unit: "pcs", manualStockQty: 0, estimatedPrice: 10000 }],
   });
   assert.equal(result.items.length, 1);
+  assert.equal(result.items[0]!.status, "kurang");
   assert.equal(result.items[0]!.isUnknownStock, false);
   assert.equal(result.items[0]!.stockQty, 0);
   assert.equal(result.items[0]!.shortage, 4);
@@ -52,7 +54,7 @@ test("need 4 / stock 0 -> shortage 4", () => {
   assert.equal(result.unknownTotalCost, 0);
 });
 
-test("need 4 / stock unknown -> cek stok (separate total)", () => {
+test("need 4 / linked GooFlow stock unknown -> cek stok (separate total)", () => {
   const result = calculateHarusDibeli({
     projects,
     bomItems: [
@@ -61,10 +63,29 @@ test("need 4 / stock unknown -> cek stok (separate total)", () => {
     components: [{ id: "c1", name: "ESP32", unit: "pcs", manualStockQty: null, estimatedPrice: 10000 }],
   });
   assert.equal(result.items.length, 1);
+  assert.equal(result.items[0]!.status, "cek_stok");
   assert.equal(result.items[0]!.isUnknownStock, true);
   assert.equal(result.items[0]!.stockQty, null);
   assert.equal(result.items[0]!.shortage, null);
   assert.equal(result.items[0]!.estimatedCost, 40000);
   assert.equal(result.shortageTotalCost, 0);
   assert.equal(result.unknownTotalCost, 40000);
+});
+
+test("belum punya (no componentId) -> full required qty, NOT cek stok", () => {
+  const result = calculateHarusDibeli({
+    projects,
+    bomItems: [
+      { id: "b1", projectId: "p1", componentId: null, customName: "Layar OLED baru", itemType: "component", unit: "pcs", requiredQty: 4, estimatedUnitPrice: 25000, stockStatus: "belum_punya" },
+    ],
+    components: [],
+  });
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0]!.status, "belum_punya");
+  assert.equal(result.items[0]!.isBelumPunya, true);
+  assert.equal(result.items[0]!.isUnknownStock, false);
+  assert.equal(result.items[0]!.shortage, 4);
+  assert.equal(result.items[0]!.estimatedCost, 100000);
+  assert.equal(result.shortageTotalCost, 100000);
+  assert.equal(result.unknownTotalCost, 0);
 });

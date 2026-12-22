@@ -557,7 +557,11 @@ export default function ForgeBomPage() {
                           {item.requiredQty} {item.unit}
                         </td>
                         <td className="py-3 px-4 text-right font-mono">
-                          {item.isUnknownStock ? (
+                          {item.isBelumPunya ? (
+                            <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                              belum punya
+                            </span>
+                          ) : item.isUnknownStock ? (
                             <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
                               cek stok
                             </span>
@@ -568,7 +572,11 @@ export default function ForgeBomPage() {
                           )}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-rose-400">
-                          {item.isUnknownStock ? "cek stok" : `${item.shortage} ${item.unit}`}
+                          {item.isBelumPunya
+                            ? `${item.requiredQty} ${item.unit}`
+                            : item.isUnknownStock
+                              ? "cek stok"
+                              : `${item.shortage} ${item.unit}`}
                         </td>
                         <td className="py-3 px-4 text-right font-mono text-white">
                           {formatCurrencyIDR(item.estimatedCost)}

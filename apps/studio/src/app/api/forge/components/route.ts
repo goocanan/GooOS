@@ -205,27 +205,37 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Nama komponen wajib diisi." }, { status: 400 });
     }
 
-    // Reuse existing component if importing an already-linked GooFlow item
-    if (body.externalApp === "GooFlow" && body.externalId) {
-      const [existingLinked] = await db
-        .select()
-        .from(schema.forgeComponents)
-        .where(
-          and(
-            eq(schema.forgeComponents.workspaceId, ctx.workspaceId),
-            eq(schema.forgeComponents.externalApp, "GooFlow"),
-            eq(schema.forgeComponents.externalId, body.externalId)
-          )
-        )
-        .limit(1);
+    // GooFlow is the only source of components and stock
+    if (body.externalApp !== "GooFlow" || !body.externalId) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Komponen hanya dapat diambil dari GooFlow. Untuk barang yang belum dibeli, tambahkan baris BOM berstatus 'belum punya'.",
+        },
+        { status: 403 }
+      );
+    }
 
-      if (existingLinked) {
-        return NextResponse.json({
-          success: true,
-          data: existingLinked,
-          reused: true,
-        });
-      }
+    // Reuse existing component if importing an already-linked GooFlow item
+    const [existingLinked] = await db
+      .select()
+      .from(schema.forgeComponents)
+      .where(
+        and(
+          eq(schema.forgeComponents.workspaceId, ctx.workspaceId),
+          eq(schema.forgeComponents.externalApp, "GooFlow"),
+          eq(schema.forgeComponents.externalId, body.externalId)
+        )
+      )
+      .limit(1);
+
+    if (existingLinked) {
+      return NextResponse.json({
+        success: true,
+        data: existingLinked,
+        reused: true,
+      });
     }
 
     const id = `comp_${crypto.randomUUID().slice(0, 10)}`;

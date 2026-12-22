@@ -6,6 +6,8 @@ export interface ShortageItem {
   requiredQty: number;
   unitPrice: number;
   stockQty: number | null;
+  status: "belum_punya" | "cek_stok" | "kurang";
+  isBelumPunya: boolean;
   isUnknownStock: boolean;
   shortage: number | null;
   estimatedCost: number;
@@ -29,6 +31,7 @@ export function calculateHarusDibeli(params: {
     unit?: string | null;
     requiredQty?: number | string | null;
     estimatedUnitPrice?: number | string | null;
+    stockStatus?: string | null;
   }>;
   components: Array<{
     id: string;
@@ -52,6 +55,7 @@ export function calculateHarusDibeli(params: {
       requiredQty: number;
       unitPrice: number;
       stockQty: number | null;
+      isBelumPunya: boolean;
       projectCodes: Set<string>;
     }
   >();
@@ -61,16 +65,18 @@ export function calculateHarusDibeli(params: {
     const proj = activeProjectMap.get(item.projectId);
     if (!proj) continue;
 
+    const isBelumPunya = !item.componentId;
     const comp = item.componentId ? compMap.get(item.componentId) : null;
     const unit = String(item.unit || comp?.unit || "pcs").trim().toLowerCase();
     const compKey = item.componentId
       ? `comp:${item.componentId}`
-      : `custom:${String(item.customName || item.id).trim().toLowerCase()}`;
+      : `belum_punya:${String(item.customName || item.id).trim().toLowerCase()}`;
     const key = `${compKey}::${unit}`;
 
     const rawStock = comp?.manualStockQty;
     const compUnit = String(comp?.unit || unit).trim().toLowerCase();
     const hasKnownStock =
+      !isBelumPunya &&
       comp != null &&
       rawStock !== null &&
       rawStock !== undefined &&
@@ -95,6 +101,7 @@ export function calculateHarusDibeli(params: {
         requiredQty: itemQty,
         unitPrice: itemPrice,
         stockQty: hasKnownStock ? Number(rawStock) : null,
+        isBelumPunya,
         projectCodes: new Set([proj.code || proj.name || proj.id]),
       });
     }
@@ -102,6 +109,24 @@ export function calculateHarusDibeli(params: {
 
   const items: ShortageItem[] = Array.from(grouped.values())
     .map((entry) => {
+      if (entry.isBelumPunya) {
+        return {
+          key: entry.key,
+          componentId: null,
+          name: entry.name,
+          unit: entry.unit,
+          requiredQty: entry.requiredQty,
+          unitPrice: entry.unitPrice,
+          stockQty: null,
+          status: "belum_punya" as const,
+          isBelumPunya: true,
+          isUnknownStock: false,
+          shortage: entry.requiredQty,
+          estimatedCost: entry.requiredQty * entry.unitPrice,
+          projectList: Array.from(entry.projectCodes),
+        };
+      }
+
       const isUnknownStock = entry.stockQty === null;
       const shortage = isUnknownStock
         ? null
@@ -117,13 +142,17 @@ export function calculateHarusDibeli(params: {
         requiredQty: entry.requiredQty,
         unitPrice: entry.unitPrice,
         stockQty: entry.stockQty,
+        status: isUnknownStock ? ("cek_stok" as const) : ("kurang" as const),
+        isBelumPunya: false,
         isUnknownStock,
         shortage,
         estimatedCost,
         projectList: Array.from(entry.projectCodes),
       };
     })
-    .filter((entry) => entry.isUnknownStock || (entry.shortage ?? 0) > 0)
+    .filter(
+      (entry) => entry.isBelumPunya || entry.isUnknownStock || (entry.shortage ?? 0) > 0
+    )
     .sort((a, b) => b.estimatedCost - a.estimatedCost);
 
   const shortageTotalCost = items

@@ -16,6 +16,16 @@ export async function PATCH(
     const { id } = await params;
     const body = await req.json();
 
+    if (body.manualStockQty !== undefined) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Stok hanya dapat dibaca dari GooFlow dan tidak dapat diubah manual di GooForge.",
+        },
+        { status: 403 }
+      );
+    }
+
     const updates: Record<string, any> = {
       updatedBy: ctx.userId,
       updatedAt: new Date(),
@@ -34,7 +44,6 @@ export async function PATCH(
       "currency",
       "preferredSupplier",
       "stockReference",
-      "manualStockQty",
       "stockSource",
       "externalApp",
       "externalId",
