@@ -31,9 +31,6 @@ export function useDemoMode() {
 
   const isOwner = Boolean(
     session?.user && (
-      email === "admin@goocanan.com" ||
-      email === "james@goocanan3d.com" ||
-      email === "james@goocanan.com" ||
       (session.user as any)?.role === "owner" ||
       (session.user as any)?.role === "admin" ||
       (session.user as any)?.title?.toLowerCase()?.includes("owner") ||

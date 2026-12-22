@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   try {
     const ctx = await resolveForgeReadContext(req);
+    if ("errorResponse" in ctx) return ctx.errorResponse;
     if ("anonymous" in ctx) {
       return NextResponse.json({ success: true, data: [], versions: [] });
     }

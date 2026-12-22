@@ -3,10 +3,13 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db, schema } from "@gooos/db";
 import crypto from "crypto";
 
+const betterAuthSecret = process.env.BETTER_AUTH_SECRET;
+if (!betterAuthSecret) {
+  throw new Error("BETTER_AUTH_SECRET environment variable is required.");
+}
+
 export const auth = betterAuth({
-  secret:
-    process.env.BETTER_AUTH_SECRET ||
-    "gooos-studio-production-auth-secret-key-must-be-at-least-32-chars",
+  secret: betterAuthSecret,
   baseURL:
     process.env.BETTER_AUTH_URL ||
     process.env.NEXT_PUBLIC_APP_URL ||
@@ -26,39 +29,9 @@ export const auth = betterAuth({
     usePlural: true,
     debugLogs: false,
   }),
-  databaseHooks: {
-    user: {
-      create: {
-        before: async (user) => {
-          return {
-            data: {
-              ...user,
-              // Any new registrant is assigned limited trial access
-              title: user.title || "member_limited",
-            },
-          };
-        },
-        after: async (user) => {
-          try {
-            const workspaceId = "ws_3817e3eb6c344c4da519";
-            await db
-              .insert(schema.workspaceMembers)
-              .values({
-                id: crypto.randomUUID(),
-                workspaceId,
-                userId: user.id,
-                role: "creator",
-              })
-              .onConflictDoNothing();
-          } catch (err) {
-            console.error("Failed to enroll new user to workspace:", err);
-          }
-        },
-      },
-    },
-  },
   emailAndPassword: {
     enabled: true,
+    disableSignUp: true,
   },
   socialProviders: {
     ...(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
@@ -66,6 +39,7 @@ export const auth = betterAuth({
           google: {
             clientId: process.env.GOOGLE_CLIENT_ID,
             clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+            disableSignUp: true,
           },
         }
       : {}),
@@ -74,6 +48,7 @@ export const auth = betterAuth({
           github: {
             clientId: process.env.GITHUB_CLIENT_ID,
             clientSecret: process.env.GITHUB_CLIENT_SECRET,
+            disableSignUp: true,
           },
         }
       : {}),

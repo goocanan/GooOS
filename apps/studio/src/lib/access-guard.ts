@@ -98,13 +98,8 @@ export async function getUserAccess(req: NextRequest): Promise<UserAccessInfo> {
     }
 
     // 4. Check Workspace & Owner/Admin Status
-    const isOwnerEmail =
-      email === "admin@goocanan.com" ||
-      email === "james@goocanan3d.com" ||
-      email === "james@goocanan.com";
-
     let workspaceId: string | null = null;
-    let isOwnerRole = isOwnerEmail;
+    let isOwnerRole = false;
 
     // Query workspace membership role
     const membership = await db
@@ -123,16 +118,7 @@ export async function getUserAccess(req: NextRequest): Promise<UserAccessInfo> {
       }
     }
 
-    // For owner without explicit workspace, fallback to first workspace
-    if (!workspaceId && isOwnerRole) {
-      const firstWs = await db
-        .select({ id: schema.workspaces.id })
-        .from(schema.workspaces)
-        .limit(1);
-      workspaceId = firstWs[0]?.id || "ws_3817e3eb6c344c4da519";
-    }
-
-    if (isOwnerRole) {
+    if (isOwnerRole && workspaceId) {
       return {
         session,
         userId,

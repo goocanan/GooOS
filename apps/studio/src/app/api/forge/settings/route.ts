@@ -63,6 +63,7 @@ export async function PATCH(req: NextRequest) {
 export async function GET(req: NextRequest) {
   try {
     const ctx = await resolveForgeReadContext(req);
+    if ("errorResponse" in ctx) return ctx.errorResponse;
     if ("anonymous" in ctx) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }

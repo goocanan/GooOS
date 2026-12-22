@@ -10,18 +10,16 @@ export interface ForgeApiContext {
   isDemo: boolean;
 }
 
-const DEFAULT_FALLBACK_WORKSPACE = "ws_3817e3eb6c344c4da519";
-
 export async function resolveForgeReadContext(
   req: NextRequest
-): Promise<ForgeApiContext | { anonymous: true }> {
+): Promise<ForgeApiContext | { anonymous: true } | { errorResponse: NextResponse }> {
   await ensureForgeTables();
   const access = await getUserAccess(req);
 
   if (access.isDemo) {
     return {
       access,
-      workspaceId: DEFAULT_FALLBACK_WORKSPACE,
+      workspaceId: "ws_demo",
       userId: access.userId || "demo_user",
       isDemo: true,
     };
@@ -31,7 +29,25 @@ export async function resolveForgeReadContext(
     return { anonymous: true };
   }
 
-  const workspaceId = access.workspaceId || DEFAULT_FALLBACK_WORKSPACE;
+  if (!access.workspaceId) {
+    return {
+      errorResponse: NextResponse.json(
+        { success: false, error: "Akses Ditolak: Akun Anda belum memiliki keanggotaan workspace." },
+        { status: 403 }
+      ),
+    };
+  }
+
+  if (!access.isOwner) {
+    return {
+      errorResponse: NextResponse.json(
+        { success: false, error: "Akses Ditolak: Hanya Owner atau Admin yang dapat mengakses Forge." },
+        { status: 403 }
+      ),
+    };
+  }
+
+  const workspaceId = access.workspaceId;
   const userId = access.userId!;
 
   await ensureForgeWorkspaceSeeded(workspaceId, userId);
@@ -63,7 +79,25 @@ export async function resolveForgeWriteContext(
     };
   }
 
-  const workspaceId = access.workspaceId || DEFAULT_FALLBACK_WORKSPACE;
+  if (!access.workspaceId) {
+    return {
+      errorResponse: NextResponse.json(
+        { success: false, error: "Akses Ditolak: Akun Anda belum memiliki keanggotaan workspace." },
+        { status: 403 }
+      ),
+    };
+  }
+
+  if (!access.isOwner) {
+    return {
+      errorResponse: NextResponse.json(
+        { success: false, error: "Akses Ditolak: Hanya Owner atau Admin yang dapat mengubah data Forge." },
+        { status: 403 }
+      ),
+    };
+  }
+
+  const workspaceId = access.workspaceId;
   const userId = access.userId!;
   await ensureForgeWorkspaceSeeded(workspaceId, userId);
 
