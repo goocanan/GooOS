@@ -230,6 +230,8 @@ export async function ensureForgeTables(): Promise<void> {
           );
           CREATE INDEX IF NOT EXISTS forge_bom_ws_idx ON forge_bom_items(workspace_id);
           CREATE INDEX IF NOT EXISTS forge_bom_proj_idx ON forge_bom_items(project_id);
+          ALTER TABLE forge_bom_items ADD COLUMN IF NOT EXISTS store_link text;
+          ALTER TABLE forge_bom_items ADD COLUMN IF NOT EXISTS price_checked_date varchar(32);
 
           CREATE TABLE IF NOT EXISTS forge_experiments (
             id text PRIMARY KEY,
