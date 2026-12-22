@@ -897,9 +897,9 @@ export default function ForgeIdeasPage() {
                     </div>
 
                     {/* Idea Relationships */}
-                    <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                    <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
                       <div className="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
-                        <Link2 className="w-3.5 h-3.5 text-orange-400" />
+                        <Link2 className="w-3.5 h-3.5 text-orange-400 shrink-0" />
                         <span>Idea Relationships</span>
                       </div>
                       {ideaRelations.length > 0 && (
@@ -908,21 +908,21 @@ export default function ForgeIdeasPage() {
                             const otherId = r.sourceIdeaId === editForm.id ? r.targetId : r.sourceIdeaId;
                             const other = data.ideas.find((i) => i.id === otherId);
                             return (
-                              <div key={r.id} className="text-xs text-slate-300 flex items-center gap-2">
-                                <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-orange-300">
+                              <div key={r.id} className="text-xs text-slate-300 flex flex-wrap items-center gap-2 min-w-0">
+                                <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-orange-300 shrink-0">
                                   {r.relationType}
                                 </span>
-                                <span className="truncate">{other?.title || otherId}</span>
+                                <span className="break-words min-w-0">{other?.title || otherId}</span>
                               </div>
                             );
                           })}
                         </div>
                       )}
-                      <div className="flex flex-col sm:flex-row gap-1.5">
+                      <div className="flex flex-col sm:flex-row gap-1.5 min-w-0">
                         <select
                           value={relType}
                           onChange={(e) => setRelType(e.target.value as ForgeIdeaRelationType)}
-                          className="rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white"
+                          className="w-full sm:w-auto min-w-0 max-w-full rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white"
                         >
                           <option value="related_to">Related to</option>
                           <option value="derived_from">Derived from</option>
@@ -935,7 +935,7 @@ export default function ForgeIdeasPage() {
                         <select
                           value={relTargetId}
                           onChange={(e) => setRelTargetId(e.target.value)}
-                          className="flex-1 rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white"
+                          className="flex-1 w-full min-w-0 max-w-full rounded-lg bg-slate-900 border border-slate-800 px-2 py-1 text-xs text-white"
                         >
                           <option value="">Pilih ide terkait...</option>
                           {data.ideas
@@ -950,7 +950,7 @@ export default function ForgeIdeasPage() {
                           type="button"
                           onClick={handleAddRelationship}
                           disabled={!relTargetId}
-                          className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-white cursor-pointer"
+                          className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs text-white cursor-pointer shrink-0"
                         >
                           Hubungkan
                         </button>

@@ -393,15 +393,15 @@ export default function ForgeProjectsPage() {
 
                 {/* Progress + Next Action Box */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 space-y-2">
+                  <div className="min-w-0 overflow-hidden rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 space-y-2">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
-                      <Target className="w-4 h-4" />
+                      <Target className="w-4 h-4 shrink-0" />
                       <span>Next Action Proyek</span>
                     </div>
-                    <p className="text-xs text-white font-medium">
+                    <p className="text-xs text-white font-medium break-words">
                       {selectedProject.nextActionText || "Belum ditentukan."}
                     </p>
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 min-w-0">
                       <select
                         value={nextTaskId}
                         onChange={(e) => {
@@ -410,7 +410,7 @@ export default function ForgeProjectsPage() {
                             handleUpdateProject({ nextActionTaskId: e.target.value });
                           }
                         }}
-                        className="flex-1 rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 text-[11px] text-slate-200"
+                        className="w-full min-w-0 max-w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 text-[11px] text-slate-200"
                       >
                         <option value="">Pilih task aktif sebagai Next Action...</option>
                         {openProjTasks.map((t) => (
@@ -422,7 +422,7 @@ export default function ForgeProjectsPage() {
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-2">
+                  <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold text-slate-200">Progress & Scope</span>
                       <span className="font-mono text-emerald-400 font-bold">
