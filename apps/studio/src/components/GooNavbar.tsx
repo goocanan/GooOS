@@ -194,11 +194,11 @@ const DASHBOARD_NAV_ITEMS = [
     desc: "Antrean pesanan, armada printer, & inventaris",
   },
   {
-    name: "GOO-Studio Desain",
+    name: "GooStudio Desain",
     href: "/projects",
     icon: "📐",
     badge: "Design",
-    desc: "Desain proyek 3D, batching bed, & kalkulator",
+    desc: "Desain proyek 3D, CAD Studio, batching bed, & kalkulator",
   },
   {
     name: "GooForge Workspace",
@@ -208,11 +208,11 @@ const DASHBOARD_NAV_ITEMS = [
     desc: "Ide engineering, proyek, BOM, knowledge & AI copilot",
   },
   {
-    name: "GooPrint CAD Studio",
-    href: "/cad",
-    icon: "🎨",
-    badge: "CAD",
-    desc: "Generator frame Polaroid & pemodelan parametrik",
+    name: "GooPrint Tips & Trik",
+    href: "/gooprint",
+    icon: "🖨️",
+    badge: "Wiki",
+    desc: "Kumpulan tips, settingan rekomendasi, bahan, & maintenance 3D printing",
   },
 ];
 
@@ -304,8 +304,8 @@ export function GooNavbar() {
   const currentApp = (() => {
     if (isForgeActive) return GOO_APPS.find((a) => a.id === "gooforge") || { id: "gooforge", name: "GooForge", icon: "⚒️", color: "#f97316", href: "/forge" };
     if (isFlowActive) return GOO_APPS.find((a) => a.id === "3dflow") || { id: "3dflow", name: "GooFlow", icon: "⚡", color: "#f43f5e", href: "/orders" };
-    if (isStudioActive) return GOO_APPS.find((a) => a.id === "goo-studio") || { id: "goo-studio", name: "GOO-Studio", icon: "📐", color: "#6366f1", href: "/projects" };
-    if (isCadActive) return GOO_APPS.find((a) => a.id === "gooprint") || { id: "gooprint", name: "GooPrint", icon: "🎨", color: "#06b6d4", href: "/cad" };
+    if (isStudioActive) return GOO_APPS.find((a) => a.id === "goo-studio") || { id: "goo-studio", name: "GooStudio", icon: "📐", color: "#6366f1", href: "/projects" };
+    if (isCadActive) return GOO_APPS.find((a) => a.id === "gooprint") || { id: "gooprint", name: "GooPrint", icon: "🖨️", color: "#06b6d4", href: "/gooprint" };
     return { id: "dashboard", name: "Dashboard", icon: "📊", color: "#10b981", href: "/dashboard" };
   })();
 
@@ -573,7 +573,7 @@ export function GooNavbar() {
                   >
                     <span className="text-base">📐</span>
                     <div className="flex-1 min-w-0">
-                      <div className="font-bold text-white">GOO-Studio</div>
+                      <div className="font-bold text-white">GooStudio</div>
                       <div className="text-[10px] text-slate-400 truncate">Proyek STL & batching bed</div>
                     </div>
                   </Link>
@@ -758,8 +758,8 @@ export function GooNavbar() {
                   {[
                     { name: "Dashboard", href: "/dashboard", icon: "📊", active: isDashboardActive },
                     { name: "GooFlow", href: "/orders", icon: "⚡", active: isFlowActive },
-                    { name: "GOO-Studio", href: "/projects", icon: "📐", active: isStudioActive },
-                    { name: "GooPrint", href: "/cad", icon: "🎨", active: isCadActive },
+                    { name: "GooStudio", href: "/projects", icon: "📐", active: isStudioActive },
+                    { name: "GooPrint", href: "/gooprint", icon: "🖨️", active: isCadActive },
                     { name: "GooForge", href: "/forge", icon: "⚒️", active: isForgeActive },
                   ].map((app) => (
                     <Link

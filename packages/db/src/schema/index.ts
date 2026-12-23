@@ -967,3 +967,8 @@ export * from "./flow";
 // GOOFORGE WORKSPACE SCHEMAS
 // ──────────────────────────────────────────────
 export * from "./forge";
+
+// ──────────────────────────────────────────────
+// GOOPRINT GUIDES & TIPS SCHEMA
+// ──────────────────────────────────────────────
+export * from "./print-guides";
