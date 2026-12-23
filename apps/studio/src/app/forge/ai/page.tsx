@@ -270,18 +270,82 @@ export default function ForgeAiPage() {
                         />
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <div className="rounded-xl bg-slate-950 border border-slate-800 p-2">
-                          <div className="text-[10px] text-slate-500 font-mono mb-1">BEFORE</div>
-                          <pre className="text-[10px] font-mono text-slate-400 overflow-x-auto max-h-28">
-                            {JSON.stringify(p.beforeData || {}, null, 2)}
-                          </pre>
+                      <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2">
+                        <div className="text-[10px] text-emerald-400 font-mono uppercase">
+                          Usulan AI
                         </div>
-                        <div className="rounded-xl bg-slate-950 border border-slate-800 p-2">
-                          <div className="text-[10px] text-emerald-400 font-mono mb-1">PROPOSED AFTER</div>
-                          <pre className="text-[10px] font-mono text-emerald-300 overflow-x-auto max-h-28">
-                            {JSON.stringify(p.payload, null, 2)}
-                          </pre>
+                        <div className="space-y-2 text-xs text-slate-200 max-h-96 overflow-y-auto pr-1">
+                          {p.proposedAction === "create_content_brief" && p.payload && (
+                            <>
+                              {p.payload.format && (
+                                <div>
+                                  <span className="text-slate-400">Format: </span>
+                                  <span className="font-semibold text-white">{String(p.payload.format)}</span>
+                                </div>
+                              )}
+                              {p.payload.hook && (
+                                <div>
+                                  <div className="text-[10px] uppercase text-slate-400">Hook</div>
+                                  <p className="whitespace-pre-wrap break-words text-emerald-200">{String(p.payload.hook)}</p>
+                                </div>
+                              )}
+                              {p.payload.scriptOutline && (
+                                <div>
+                                  <div className="text-[10px] uppercase text-slate-400">Outline Skrip</div>
+                                  <p className="whitespace-pre-wrap break-words leading-relaxed">{String(p.payload.scriptOutline)}</p>
+                                </div>
+                              )}
+                            </>
+                          )}
+                          {p.proposedAction === "create_tasks" && Array.isArray(p.payload?.tasks) && (
+                            <div className="space-y-1.5">
+                              {p.payload.tasks.map((t: any, idx: number) => (
+                                <div key={idx} className="rounded-lg border border-slate-800 bg-slate-900/70 p-2 space-y-0.5">
+                                  <div className="font-semibold text-white break-words">
+                                    {idx + 1}. {t.title}
+                                  </div>
+                                  {t.description && (
+                                    <p className="text-[11px] text-slate-400 whitespace-pre-wrap break-words">{t.description}</p>
+                                  )}
+                                  <div className="text-[10px] text-slate-500">
+                                    Prioritas: {t.priority || "medium"} • Estimasi: {t.estimatedMinutes || 0} menit
+                                    {t.isNextAction ? " • Next Action" : ""}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {p.proposedAction === "create_bom_items" && Array.isArray(p.payload?.items) && (
+                            <div className="space-y-1.5">
+                              {p.payload.items.map((item: any, idx: number) => (
+                                <div key={idx} className="rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+                                  <div className="font-semibold text-white break-words">{item.customName}</div>
+                                  <div className="text-[11px] text-slate-400">
+                                    Qty: {item.requiredQty} {item.unit} • Est: Rp{Number(item.estimatedUnitPrice || 0).toLocaleString("id-ID")} • belum punya
+                                  </div>
+                                  {item.notes && <div className="text-[11px] text-slate-500 break-words">{item.notes}</div>}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {p.proposedAction !== "create_content_brief" &&
+                            p.proposedAction !== "create_tasks" &&
+                            p.proposedAction !== "create_bom_items" && (
+                              <div className="space-y-1.5">
+                                {Object.entries(p.payload || {}).map(([k, v]) => (
+                                  <div key={k}>
+                                    <div className="text-[10px] uppercase text-slate-400">{k}</div>
+                                    <div className="whitespace-pre-wrap break-words text-slate-200">
+                                      {typeof v === "string"
+                                        ? v
+                                        : Array.isArray(v)
+                                          ? v.map((x) => (typeof x === "string" ? `• ${x}` : JSON.stringify(x))).join("\n")
+                                          : JSON.stringify(v, null, 2)}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                         </div>
                       </div>
                     )}
