@@ -235,22 +235,24 @@ export default function ForgeAiPage() {
                     )}
 
                     {Array.isArray(p.sources) && p.sources.length > 0 && (
-                      <div className="space-y-1">
-                        <div className="text-[10px] font-bold uppercase text-slate-400">
-                          Sources (Facts vs Estimates)
-                        </div>
-                        {p.sources.map((s: any, idx: number) => (
-                          <div key={idx} className="text-[11px] text-slate-300 flex items-start gap-2">
-                            <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-800 text-orange-300 shrink-0">
-                              {s.kind || "ref"}
-                            </span>
-                            <div>
-                              <div className="font-semibold">{s.title}</div>
-                              {s.keyFinding && <div className="text-slate-400">{s.keyFinding}</div>}
+                      <details className="rounded-xl bg-slate-950/50 border border-slate-800/80 px-2.5 py-2">
+                        <summary className="text-[11px] font-semibold text-slate-400 hover:text-slate-200 cursor-pointer select-none">
+                          Lihat sumber ({p.sources.length})
+                        </summary>
+                        <div className="space-y-1.5 mt-2 pt-2 border-t border-slate-800/70">
+                          {p.sources.map((s: any, idx: number) => (
+                            <div key={idx} className="text-[11px] text-slate-300 flex items-start gap-2">
+                              <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-800 text-orange-300 shrink-0">
+                                {s.kind || "ref"}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="font-semibold break-words">{s.title}</div>
+                                {s.keyFinding && <div className="text-slate-400 break-words">{s.keyFinding}</div>}
+                              </div>
                             </div>
-                          </div>
-                        ))}
-                      </div>
+                          ))}
+                        </div>
+                      </details>
                     )}
 
                     {/* Before / After Preview or Edit */}
